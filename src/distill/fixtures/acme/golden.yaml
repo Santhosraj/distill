@@ -1,0 +1,9 @@
+# Questions with known answers, for `distill eval accuracy`.
+- question: How much can I claim for meals per day when travelling?
+  expected: Up to $75 per day (since 2026-03-01); alcohol is not reimbursed.
+- question: How do I deploy the billing service?
+  expected: Merge to main, wait for green CI, run make deploy-billing from the release runner, watch the billing-errors dashboard for 15 minutes, roll back with make rollback-billing if errors exceed 1%.
+- question: Which table holds ARR and which column?
+  expected: BigQuery finance.arr_monthly, column arr_usd, filtered to is_test = false.
+- question: When does the platform on-call rotation change?
+  expected: Every Monday at 10:00 UTC.

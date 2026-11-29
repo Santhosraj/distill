@@ -1,0 +1,244 @@
+"""The MCP server: the factory's knowledge as tools for any agent.
+
+Agents are the factory's main readers, so this is its main door. Two ways in:
+
+* **HTTP** at ``/mcp`` on ``distill serve`` -- the usual one. Each agent connects by URL with
+  its own API key (``serve.api_keys``); the key decides which groups it reads as and how its
+  questions and flags are attributed. Nothing to install on the agent's machine.
+* **stdio** via ``distill mcp`` -- for a client that only launches local commands. It reads as
+  fixed groups (``--groups``, default ``serve.default_groups``).
+
+Tools follow the knowledge-factory loop: agents *read* knowledge and *flag* what is missing
+or wrong while they work; they never edit it. The curator does that, on the next sleep.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
+
+try:  # MCP Python SDK 2.x renamed FastMCP to MCPServer; the decorator API is the same.
+    from mcp.server.mcpserver import Context
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:  # pragma: no cover -- SDK 1.x
+    from mcp.server.fastmcp import Context, FastMCP  # type: ignore[no-redef,attr-defined]
+
+from ..app import App, open_app
+from ..model import ADMIN, Kind, Signal, SignalKind
+from ..people.digest import build_digest
+from ..people.experts import find_experts as find_experts_
+from ..people.lifecycle import fresh_since, is_stale, owner_of
+from ..store.search import search_chunks, search_units
+from ..wake.acl import visible
+from . import catalog
+from .answer import answer
+from .context import USAGE, build_context
+
+Identity = tuple[list[str], str]
+"""The groups an agent reads as, and the name its questions and flags are attributed to."""
+
+Resolver = Callable[[Mapping[str, str]], Identity]
+"""Authenticates an HTTP request's headers into an identity (raises if it cannot)."""
+
+REQUEST_HEADERS: ContextVar[Mapping[str, str] | None] = ContextVar("distill_mcp_headers",
+                                                                   default=None)
+"""The current HTTP request's headers, set by the server's /mcp door, so the instructions an
+agent receives when it connects can be built for that agent."""
+
+
+def _per_agent_instructions(server: FastMCP, render: Callable[[], str]) -> None:
+    """Make the server's instructions -- the text MCP clients load into the session when they
+    connect -- computed per connection instead of fixed at start-up."""
+    low = getattr(server, "_lowlevel_server", None)
+    if low is None:  # pragma: no cover -- unknown SDK shape: keep the static text
+        return
+    cls = type(low)
+    dynamic = type(f"PerAgent{cls.__name__}", (cls,), {
+        "instructions": property(lambda _self: render(), lambda _self, _v: None)})
+    low.__class__ = dynamic
+
+
+def build_server(app: App, read_as: Sequence[str] | None = None,
+                 name: str = "mcp-agent", *, resolve: Resolver | None = None) -> FastMCP:
+    """``read_as`` / ``name``: the fixed identity of a stdio agent (default groups:
+    ``serve.default_groups``). ``resolve``: for HTTP, derive the identity per request from
+    its headers instead -- one server, many agents, each with its own key."""
+    fixed: Identity = (list(read_as or app.cfg.serve.default_groups), name)
+
+    def who(ctx: Context | None, action: str) -> Identity:
+        ident = fixed
+        if resolve is not None and ctx is not None:
+            try:
+                headers = ctx.headers
+            except (ValueError, LookupError, AttributeError):  # called outside a request
+                headers = None
+            if headers is not None:
+                ident = resolve(headers)
+        app.index.log_call(ident[1], action)
+        return ident
+
+    def render_instructions() -> str:
+        groups = fixed[0]
+        headers = REQUEST_HEADERS.get()
+        if resolve is not None and headers is not None:
+            try:
+                groups = resolve(headers)[0]
+            except Exception:
+                return USAGE.format(org=app.cfg.org)
+        try:
+            return build_context(app, groups)
+        except Exception:  # the connection must not fail because the summary did
+            return USAGE.format(org=app.cfg.org)
+
+    mcp = FastMCP(
+        "distill",
+        instructions=USAGE.format(org=app.cfg.org),
+    )
+    _per_agent_instructions(mcp, render_instructions)
+
+    def unit_dict(u: Any, full: bool = True) -> dict[str, Any]:
+        d: dict[str, Any] = {"id": u.id, "kind": u.kind.value, "title": u.title,
+                             "topics": u.topics, "version": u.version}
+        if full:
+            d["body"] = u.body
+            d["sources"] = [{"title": s.title, "uri": s.uri,
+                             "date": s.timestamp.date().isoformat() if s.timestamp else None}
+                            for s in u.sources[:5]]
+            when = u.newest_source_date()
+            d["as_of"] = when.date().isoformat() if when else None
+            d["owner"] = owner_of(app, u)
+            d["produced_by"] = u.generated_by
+            if is_stale(app, u):
+                d["warning"] = (f"not re-confirmed since {fresh_since(u):%Y-%m-%d}; may be "
+                                "outdated -- check with the owner")
+        return d
+
+    @mcp.tool()
+    def search_knowledge(query: str, k: int = 6, include_unreviewed: bool = False,
+                         ctx: Context | None = None) -> list[dict[str, Any]]:
+        """Search curated knowledge units. With include_unreviewed, also return recent raw
+        material that the curator has not consolidated yet (marked unreviewed)."""
+        groups, me = who(ctx, "search_knowledge")
+        hits = search_units(app.index, app.embedder, query, groups, k=k)
+        app.index.log_hits(me, [h.unit.id for h in hits], "search")
+        out = [unit_dict(h.unit) for h in hits]
+        if include_unreviewed:
+            out += [{"unreviewed": True, "title": h.chunk.doc_title, "uri": h.chunk.doc_uri,
+                     "text": h.chunk.text}
+                    for h in search_chunks(app.index, app.embedder, query, groups, k=3)]
+        return out
+
+    @mcp.tool()
+    def ask(question: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Answer a question from the knowledge base, with numbered citations."""
+        groups, who_ = who(ctx, "ask")
+        a = answer(app, question, groups, reporter=who_)
+        return {"answer": a.text, "answered": a.answered,
+                "citations": [{"n": c.n, "kind": c.kind, "id": c.id, "title": c.title,
+                               "uri": c.uri} for c in a.citations]}
+
+    @mcp.tool()
+    def get_unit(unit_id: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Fetch one knowledge unit by id, with its sources."""
+        groups, me = who(ctx, "get_unit")
+        u = app.index.unit(unit_id)
+        if u is None or not visible(u.acl, groups):
+            return {"error": f"no unit {unit_id}"}
+        app.index.log_hits(me, [u.id], "get")
+        return unit_dict(u)
+
+    @mcp.tool()
+    def get_brief(topic: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Get the precomputed briefing for a topic: a summary plus likely questions and
+        answers. Cheaper than several searches when you need the lay of the land."""
+        groups, me = who(ctx, "get_brief")
+        hits = search_units(app.index, app.embedder, topic, groups, k=1,
+                            kinds=[Kind.BRIEF.value])
+        if not hits:
+            return {"error": f"no brief for {topic!r}"}
+        app.index.log_hits(me, [hits[0].unit.id], "brief")
+        return unit_dict(hits[0].unit)
+
+    @mcp.tool()
+    def list_skills(ctx: Context | None = None) -> list[dict[str, Any]]:
+        """List the organization's documented procedures (how we do things)."""
+        groups, _ = who(ctx, "list_skills")
+        return [unit_dict(u, full=False) for u in app.index.units(kinds=[Kind.PROCEDURE.value])
+                if visible(u.acl, groups)]
+
+    @mcp.tool()
+    def flag_knowledge(what_is_wrong: str, suggested_update: str | None = None,
+                       unit_id: str | None = None, source_ref: str | None = None,
+                       ctx: Context | None = None) -> dict[str, str]:
+        """Report knowledge that is missing, outdated or wrong, ideally with the correct
+        version and where you learned it. A curator reviews it on the next sleep."""
+        groups, who_ = who(ctx, "flag_knowledge")
+        s = Signal(kind=SignalKind.FLAG, text=what_is_wrong, suggested_update=suggested_update,
+                   unit_id=unit_id, source_ref=source_ref, reporter=who_,
+                   acl=[g for g in groups if g not in (ADMIN, app.cfg.review.reviewer_group)]
+                   or ["everyone"])
+        app.index.add_signal(s)
+        return {"id": s.id, "status": "recorded; the curator will review it"}
+
+    @mcp.tool()
+    def find_experts(topic: str, k: int = 5, ctx: Context | None = None
+                     ) -> list[dict[str, Any]]:
+        """Who in the organization knows about this? People ranked by what they wrote, own,
+        verified and reviewed. Use it when the knowledge base has no answer, to tell the
+        user whom to ask."""
+        groups, _ = who(ctx, "find_experts")
+        return [{"name": e.name, "roles": e.roles, "because_of": e.units[:4]}
+                for e in find_experts_(app, topic, groups, k=k)]
+
+    @mcp.tool()
+    def list_topics(ctx: Context | None = None) -> list[dict[str, Any]]:
+        """Everything the knowledge base covers, by topic: how many units of each kind, whether
+        a precomputed brief exists, and when the topic last changed. Call this first to see
+        what you can ask about."""
+        groups, _ = who(ctx, "list_topics")
+        return catalog.topic_index(app, groups)
+
+    @mcp.tool()
+    def browse_topic(topic: str, kind: str | None = None, ctx: Context | None = None
+                     ) -> dict[str, Any]:
+        """All knowledge on one topic (optionally one kind: fact, procedure, data_access,
+        decision, glossary): the topic's brief if there is one, and a summary line per unit.
+        Fetch any unit in full with get_unit."""
+        groups, _ = who(ctx, "browse_topic")
+        return catalog.topic_page(app, groups, topic, kind)
+
+    @mcp.tool()
+    def list_knowledge(kind: str | None = None, offset: int = 0, limit: int = 50,
+                       ctx: Context | None = None) -> dict[str, Any]:
+        """Page through every unit you may read, newest first, a summary line each. Use
+        offset to continue; 'total' says how many there are."""
+        groups, _ = who(ctx, "list_knowledge")
+        return catalog.page(app, groups, kind, offset, limit)
+
+    @mcp.tool()
+    def get_context(ctx: Context | None = None) -> str:
+        """The organization's knowledge at a glance, for you: how to use this server, the most
+        used knowledge, the topics, and the questions nobody has answered yet. Most clients
+        load this automatically at the start of a session; call it if yours did not."""
+        groups, _ = who(ctx, "get_context")
+        return build_context(app, groups)
+
+    @mcp.tool()
+    def whats_new(days: int = 7, ctx: Context | None = None) -> str:
+        """What the organization learned or changed its mind about recently, what waits for
+        review and what has gone stale -- as Markdown."""
+        groups, _ = who(ctx, "whats_new")
+        return build_digest(app, groups, max(1, min(days, 365))).to_markdown(app.cfg.org)
+
+    return mcp
+
+
+def run(config_path: Path | None, groups: Sequence[str] | None = None,
+        name: str = "mcp-agent") -> None:
+    app = open_app(config_path=config_path)
+    try:
+        build_server(app, groups, name).run("stdio")
+    finally:
+        app.close()

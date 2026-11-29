@@ -1,0 +1,183 @@
+//! distill-agent: connect agents and people to a distill knowledge factory.
+//!
+//! One small program for the machines people work on -- nothing else to install:
+//!
+//!   distill-agent login --url https://distill.acme.io --key dk_...
+//!   distill-agent connect claude-code --install     # the Claude Code plugin
+//!   distill-agent connect claude-desktop --install  # Claude Desktop, via `distill-agent mcp`
+//!   distill-agent connect cursor                    # paste-ready setup for any platform
+//!   distill-agent ask "How do I deploy billing?"
+//!
+//! The factory itself (curation, the web app, the API) runs elsewhere, as `distill serve`.
+
+mod api;
+mod config;
+mod connect;
+mod hook;
+mod mcp;
+
+use clap::{Parser, Subcommand};
+use serde_json::{json, Value};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "distill-agent", version,
+          about = "Connect agents and people to a distill knowledge factory.")]
+struct Cli {
+    /// The factory's URL (default: saved login, DISTILL_URL, or http://127.0.0.1:8780).
+    #[arg(long, global = true)]
+    url: Option<String>,
+    /// Your key (default: saved login or DISTILL_KEY).
+    #[arg(long, global = true)]
+    key: Option<String>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Check the URL and key with the factory and remember them on this machine.
+    Login,
+    /// Forget the saved URL and key.
+    Logout,
+    /// Show which factory and key this machine uses, and who the factory says you are.
+    Status,
+    /// Print the knowledge summary agents get at the start of a session.
+    Context,
+    /// Ask the organization's knowledge a question (cited answer).
+    Ask { question: Vec<String> },
+    /// Search the curated knowledge.
+    Search {
+        query: Vec<String>,
+        #[arg(short, default_value_t = 6)]
+        k: usize,
+    },
+    /// Report knowledge that is wrong or missing.
+    Flag {
+        what_is_wrong: Vec<String>,
+        /// The correct version, if you know it.
+        #[arg(long)]
+        fix: Option<String>,
+        /// The unit it is about.
+        #[arg(long)]
+        unit: Option<String>,
+    },
+    /// Connect an agent platform: list them, print setup, or install (claude-code,
+    /// claude-desktop).
+    Connect {
+        platform: Option<String>,
+        #[arg(long)]
+        install: bool,
+        /// Claude Code: do not send finished sessions to the curator.
+        #[arg(long)]
+        no_sessions: bool,
+        /// Claude Code: only send sessions started in these folders.
+        #[arg(long, default_value = "")]
+        trace_dirs: String,
+    },
+    /// Run as a local MCP server (stdio) that forwards to the factory.
+    Mcp,
+    /// Hooks for agent platforms.
+    #[command(subcommand)]
+    Hook(HookCmd),
+}
+
+#[derive(Subcommand)]
+enum HookCmd {
+    /// Claude Code SessionEnd: send the finished session to the curator.
+    SessionEnd,
+}
+
+fn joined(words: &[String], what: &str) -> Result<String, String> {
+    let s = words.join(" ");
+    if s.trim().is_empty() { Err(format!("give the {what}")) } else { Ok(s) }
+}
+
+fn print_answer(a: &Value) {
+    println!("{}", a["answer"].as_str().unwrap_or(""));
+    let cites = a["citations"].as_array().cloned().unwrap_or_default();
+    if !cites.is_empty() {
+        println!();
+        for c in cites {
+            println!("[{}] {}  {}", c["n"], c["title"].as_str().unwrap_or(""),
+                     c["id"].as_str().or(c["uri"].as_str()).unwrap_or(""));
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let settings = config::resolve(cli.url.clone(), cli.key.clone());
+    let client = api::Client::new(&settings);
+    let result: Result<(), String> = match cli.cmd {
+        Cmd::Mcp => return ExitCode::from(mcp::serve(&client) as u8),
+        Cmd::Hook(HookCmd::SessionEnd) => return ExitCode::from(hook::session_end(&client) as u8),
+        Cmd::Login => (|| {
+            let key = settings.key.as_deref().ok_or("give --key (and --url)")?;
+            let me = client.get_json("/api/me", &[])?;
+            let path = config::save(&settings.url, key)?;
+            println!("Logged in to {} ({}) as {}, reading: {}", settings.url,
+                     me["org"].as_str().unwrap_or("?"), me["name"].as_str().unwrap_or("?"),
+                     me["groups"].as_array().map(|g| g.iter().filter_map(Value::as_str)
+                         .collect::<Vec<_>>().join(", ")).unwrap_or_default());
+            println!("Saved to {}", path.display());
+            Ok(())
+        })(),
+        Cmd::Logout => {
+            println!("{}", if config::forget() { "Forgot the saved login." } else { "No saved login." });
+            Ok(())
+        }
+        Cmd::Status => {
+            println!("factory: {}\nkey:     {}", settings.url,
+                     if settings.key.is_some() { format!("set (from {})", settings.key_from) }
+                     else { "none".into() });
+            client.get_json("/api/me", &[]).map(|me| {
+                println!("you are: {} in {}, reading {}", me["name"].as_str().unwrap_or("?"),
+                         me["org"].as_str().unwrap_or("?"), me["groups"]);
+            })
+        }
+        Cmd::Context => client.get_text("/api/context", &[]).map(|t| println!("{t}")),
+        Cmd::Ask { question } => joined(&question, "question").and_then(|q| {
+            client.post_json("/api/ask", &json!({ "question": q })).map(|a| print_answer(&a))
+        }),
+        Cmd::Search { query, k } => joined(&query, "query").and_then(|q| {
+            let ks = k.to_string();
+            client.get_json("/api/search", &[("q", &q), ("k", &ks)]).map(|hits| {
+                for h in hits.as_array().into_iter().flatten() {
+                    let body = h["body"].as_str().unwrap_or("");
+                    let first: String = body.lines().next().unwrap_or("").chars().take(110).collect();
+                    println!("{}  [{}] {}\n    {}", h["id"].as_str().unwrap_or(""),
+                             h["kind"].as_str().unwrap_or(""), h["title"].as_str().unwrap_or(""), first);
+                }
+            })
+        }),
+        Cmd::Flag { what_is_wrong, fix, unit } => joined(&what_is_wrong, "problem").and_then(|w| {
+            client
+                .post_json("/api/flags", &json!({ "what_is_wrong": w, "suggested_update": fix,
+                                                   "unit_id": unit, "source_ref": "distill-agent" }))
+                .map(|r| println!("{}", r["status"].as_str().unwrap_or("recorded")))
+        }),
+        Cmd::Connect { platform, install, no_sessions, trace_dirs } => {
+            if install {
+                let done = match platform.as_deref() {
+                    Some("claude-code") => connect::install_claude_code(&settings, !no_sessions, &trace_dirs),
+                    Some("claude-desktop") => {
+                        connect::install_claude_desktop(&settings, &connect::claude_desktop_config())
+                    }
+                    _ => Err("--install supports claude-code and claude-desktop; for other platforms \
+                              run without --install and paste the setup".to_string()),
+                };
+                done.map(|lines| lines.iter().for_each(|l| println!("✓ {l}")))
+            } else {
+                connect::show(&client, &settings, platform.as_deref())
+            }
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("distill-agent: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

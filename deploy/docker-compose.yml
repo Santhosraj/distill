@@ -1,0 +1,39 @@
+# A knowledge factory on a server: distill + a local model server (Ollama).
+#
+#   cd deploy
+#   docker compose up -d --build
+#   docker compose exec ollama ollama pull qwen3:4b        # the model in factory/distill.yaml
+#   docker compose exec distill distill keys add admin --groups everyone,reviewers
+#
+# Then open http://<server>:8780 with the admin key, and use "Connect an agent" to issue keys
+# for people's Claude Code, Claude Desktop, Cursor ... and your agents.
+#
+# Put documents in ./factory/docs (or configure Slack, GitHub, Notion, Confluence, Drive in
+# ./factory/distill.yaml). For HTTPS, put a reverse proxy in front and set auto.public_url.
+
+services:
+  ollama:
+    image: ollama/ollama:0.30.9
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    # With an NVIDIA GPU and the NVIDIA Container Toolkit, uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+
+  distill:
+    build: ..
+    restart: unless-stopped
+    depends_on: [ollama]
+    ports:
+      - "8780:8780"
+    volumes:
+      - ./factory:/factory
+    environment:
+      # Optional: where to post "needs a decision" notifications (auto.notify_webhook_env).
+      DISTILL_WEBHOOK: ${DISTILL_WEBHOOK:-}
+
+volumes:
+  ollama:

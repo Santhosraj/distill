@@ -1,0 +1,407 @@
+"""Agent traces, the injected context, demand-driven briefs, and the integration surfaces
+(client library, tool definitions, MCP instructions per agent, Claude Code plugin hook)."""
+
+from __future__ import annotations
+
+import io
+import json
+import runpy
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from distill.app import App
+from distill.client import Distill
+from distill.config import ApiKeyConfig
+from distill.model import ChangeStatus
+from distill.serve.answer import answer
+from distill.serve.api import create_app
+from distill.serve.context import build_context, promote
+from distill.sleep.anticipate import hot_topics
+from distill.sleep.cycle import run_sleep
+from distill.store.search import search_chunks
+from distill.testing import ScriptedLLM
+from distill.wake.ingest import ingest
+from distill.wake.traces import TRACE_CONNECTOR, condense_claude_code, trace_document
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# A Claude Code session in which the person corrects the agent about the organization.
+SESSION = [
+    {"type": "user", "isMeta": True, "message": {"role": "user", "content": "<command>x"}},
+    {"type": "user", "timestamp": "2026-11-20T10:00:00Z", "message": {
+        "role": "user", "content": "Deploy the billing service please."
+                                   "<system-reminder>noise</system-reminder>"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "private reasoning"},
+        {"type": "text", "text": "Deploying with one approval as documented."},
+        {"type": "tool_use", "id": "t1", "name": "Bash",
+         "input": {"command": "make deploy-billing"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+         "content": "error: deploy blocked, 2 approvals required"}]}},
+    {"type": "user", "message": {"role": "user", "content":
+        "Right -- since November billing deploys need two approvals in #platform, not one."}},
+    {"type": "assistant", "isSidechain": True, "message": {"role": "assistant",
+                                                           "content": "sidechain chatter"}},
+]
+JSONL = "\n".join(json.dumps(e) for e in SESSION)
+CORRECTION = "since November billing deploys need two approvals in #platform, not one"
+
+
+def test_condense_keeps_people_actions_and_failures_only() -> None:
+    turns, started = condense_claude_code(JSONL.splitlines())
+    text = "\n".join(turns)
+    assert started is not None and started.year == 2026
+    assert "USER: Deploy the billing service please." in text
+    assert "AGENT used Bash" in text and "TOOL ERROR (Bash): error: deploy blocked" in text
+    assert "USER: Right -- since November" in text
+    for gone in ("noise", "private reasoning", "sidechain chatter", "<command>"):
+        assert gone not in text
+    assert trace_document(agent="a", session_id="s", transcript=json.dumps(
+        {"type": "assistant", "message": {"role": "assistant", "content": "hi"}}),
+        acl=["everyone"]) is None, "no person in it: nothing to learn"
+
+
+@pytest.fixture
+def keyed(app: App, monkeypatch: pytest.MonkeyPatch) -> App:
+    ingest(app)
+    run_sleep(app)
+    monkeypatch.setenv("K_CODER", "coder-key")
+    monkeypatch.setenv("K_EXEC", "exec-key")
+    app.cfg.serve.api_keys = [
+        ApiKeyConfig(name="claude-code", key_env="K_CODER", groups=["everyone"]),
+        ApiKeyConfig(name="exec-assistant", key_env="K_EXEC", groups=["everyone", "leadership"]),
+    ]
+    return app
+
+
+def _client(app: App, key: str) -> Distill:
+    http = TestClient(create_app(app), base_url="http://127.0.0.1:8780")
+    return Distill(key=key, http=http)
+
+
+def test_traces_are_learned_from_but_never_served_and_always_reviewed(
+        keyed: App, llm: ScriptedLLM) -> None:
+    llm.extract_rules[CORRECTION] = [{
+        "kind": "fact", "title": "Billing deploy approvals",
+        "body": "Since November, billing service deploys need two approvals in #platform.",
+        "quote": CORRECTION, "topics": ["deploys"], "confidence": 0.9}]
+    kb = _client(keyed, "coder-key")
+    r = kb.send_trace("sess-1", JSONL, format="claude_code")
+    assert r["status"] == "queued" and r["chunks"] >= 1
+    assert kb.send_trace("sess-1", JSONL)["status"] == "unchanged"
+
+    # The raw transcript is material for the curator only.
+    raw = search_chunks(keyed.index, keyed.embedder, "billing deploys approvals", ["*"], k=20)
+    assert (raw and all(h.chunk.connector != TRACE_CONNECTOR for h in raw)) or not raw
+
+    rep = run_sleep(keyed)
+    learned = [c for c in keyed.index.changes(status=ChangeStatus.PENDING)
+               if c.unit is not None and c.unit.title == "Billing deploy approvals"]
+    assert learned and learned[0].needs_review, "what a session yields waits for a person"
+    assert learned[0].unit is not None
+    src = learned[0].unit.sources[0]
+    assert src.connector == TRACE_CONNECTOR and src.author == "claude-code"
+    assert rep.errors == []
+
+
+def test_agent_only_evidence_from_a_trace_is_weaker(keyed: App, llm: ScriptedLLM) -> None:
+    """What only the agent said or did ranks below what a person stated in the session."""
+    def cand(title: str, quote: str) -> dict[str, Any]:
+        return {"kind": "fact", "title": title, "body": f"{title}: as the session showed.",
+                "quote": quote, "topics": ["deploys"], "confidence": 0.9}
+
+    llm.extract_rules["Deploying with one approval"] = [
+        cand("Approval rule per agent", "Deploying with one approval as documented"),
+        cand("Approval rule per person", CORRECTION)]
+    _client(keyed, "coder-key").send_trace("sess-2", JSONL)
+    run_sleep(keyed)
+    conf = {c.unit.title: c.confidence for c in keyed.index.changes(status=ChangeStatus.PENDING)
+            if c.unit is not None and c.unit.title.startswith("Approval rule")}
+    assert conf["Approval rule per agent"] < conf["Approval rule per person"]
+
+
+def test_injected_context_is_per_reader_small_and_promoted_by_use(keyed: App) -> None:
+    for q in ["How do I deploy billing?", "How do I deploy the billing service?",
+              "What is the travel meal limit?"]:
+        answer(keyed, q, ["everyone"], reporter="claude-code")
+    answer(keyed, "What is the Globex codename?", ["leadership"], reporter="exec-assistant")
+    chosen = promote(keyed)
+    assert chosen, "cited units are promoted at sleep"
+
+    public = build_context(keyed, ["everyone"])
+    lead = build_context(keyed, ["everyone", "leadership"])
+    assert "## Most used" in public and "Deploying the billing service" in public
+    assert "Globex" not in public
+    assert len(public) <= keyed.cfg.context.max_chars
+    assert len(build_context(keyed, ["everyone"], max_chars=600)) <= 600
+    assert "## Topics" in lead
+
+    # Open questions are listed, so agents say "not written down" instead of guessing.
+    answer(keyed, "Who approves parental leave?", ["everyone"], reporter="claude-code")
+    assert "Who approves parental leave?" in build_context(keyed, ["everyone"])
+
+
+def test_mcp_instructions_are_the_context_built_for_each_agent(keyed: App) -> None:
+    answer(keyed, "How do I deploy billing?", ["everyone"], reporter="claude-code")
+    answer(keyed, "Globex acquisition codename?", ["leadership"], reporter="exec-assistant")
+    promote(keyed)
+    headers = {"Accept": "application/json, text/event-stream",
+               "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"}}}
+    with TestClient(create_app(keyed), base_url="http://127.0.0.1:8780") as c:
+        def instructions(key: str) -> str:
+            r = c.post("/mcp", headers={**headers, "Authorization": f"Bearer {key}"},
+                       json=init)
+            return str(r.json()["result"]["instructions"])
+
+        coder, boss = instructions("coder-key"), instructions("exec-key")
+    assert coder.startswith("# Acme knowledge") and "flag_knowledge" in coder
+    assert "Deploying the billing service" in coder
+    assert "Globex" not in coder and "Globex" in boss
+    assert len(coder) <= 4096, "Claude Code cuts server instructions at 4,096 characters"
+
+
+def test_briefs_follow_demand(keyed: App, llm: ScriptedLLM) -> None:
+    """Briefs are rebuilt where questions arrive that the current brief does not serve --
+    and the questions actually asked are put to the model."""
+    assert hot_topics(keyed) == set()
+    for q in ["What is the travel meal limit?", "Meal limit when travelling?"]:
+        answer(keyed, q, ["everyone"], reporter="claude-code")   # served by the brief
+    assert hot_topics(keyed) == set(), "demand the brief already meets"
+    for q in ["How do I submit expense receipts?", "Expense receipts deadline?"]:
+        answer(keyed, q, ["everyone"], reporter="claude-code", use_briefs=False)
+    assert hot_topics(keyed) == {"expenses"}
+    before = llm.calls["brief"]
+    rep = run_sleep(keyed)              # nothing new to read: rebuilt for demand only
+    assert rep.briefs >= 1 and llm.calls["brief"] > before
+    assert "expenses" not in hot_topics(keyed), "met until new unserved questions arrive"
+
+
+def test_client_library_and_tool_definitions(keyed: App) -> None:
+    kb = _client(keyed, "coder-key")
+    assert kb.context().startswith("# Acme knowledge")
+    openai = kb.tools("openai")
+    anthropic = kb.tools("anthropic")
+    names = {t["function"]["name"] for t in openai}
+    assert {"ask", "search_knowledge", "flag_knowledge", "list_topics"} <= names
+    assert all(set(t) == {"name", "description", "input_schema"} for t in anthropic)
+    assert all(t["input_schema"]["type"] == "object" for t in anthropic)
+
+    a = kb.call("ask", {"question": "How do I deploy billing?"})
+    assert a["answered"] and a["citations"]
+    hits = kb.call("search_knowledge", {"query": "Globex acquisition"})
+    assert all("Globex" not in json.dumps(h) for h in hits)
+    assert kb.call("nope", {})["error"].startswith("unknown tool")
+    assert "bad arguments" in kb.call("ask", {"q": "x"})["error"]
+    f = kb.call("flag_knowledge", {"what_is_wrong": "Office moved to floor 3"})
+    assert f["status"].startswith("recorded")
+    assert any(s.reporter == "claude-code" for s in keyed.index.signals())
+
+
+def test_keyless_local_agent_reads_public_only(keyed: App) -> None:
+    c = TestClient(create_app(keyed, no_auth=True, local_admin=True))
+    me = c.get("/api/me", headers={"X-Agent-Name": "script"}).json()
+    assert me["name"] == "script" and not me["reviewer"] and "*" not in me["groups"]
+
+
+def test_claude_code_plugin_hook_sends_the_session(tmp_path: Path,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    transcript = tmp_path / "abc.jsonl"
+    transcript.write_text(JSONL, encoding="utf-8")
+    sent: list[Any] = []
+
+    class Resp:
+        status = 200
+
+        def __enter__(self) -> Resp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> Resp:
+        sent.append(req)
+        return Resp()
+
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("DISTILL_URL", "http://kb.example:8780")
+    monkeypatch.setenv("DISTILL_KEY", "k1")
+    hook = ROOT / "src/distill/integrations/claude_code/plugins/distill/hooks/send_trace.py"
+
+    def run(cwd: str) -> None:
+        event = {"session_id": "abc", "transcript_path": str(transcript), "cwd": cwd,
+                 "hook_event_name": "SessionEnd", "reason": "other"}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+        runpy.run_path(str(hook), run_name="__main__")
+
+    run(str(tmp_path))
+    assert len(sent) == 1
+    req = sent[0]
+    assert req.full_url == "http://kb.example:8780/api/traces"
+    assert req.get_header("Authorization") == "Bearer k1"
+    body = json.loads(req.data)
+    assert body["session_id"] == "abc" and body["format"] == "claude_code"
+
+    monkeypatch.setenv("DISTILL_TRACE_DIRS", str(tmp_path / "only-here"))
+    run(str(tmp_path))
+    assert len(sent) == 1, "sessions outside DISTILL_TRACE_DIRS are not sent"
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SEND_SESSIONS", "false")
+    monkeypatch.delenv("DISTILL_TRACE_DIRS")
+    run(str(tmp_path))
+    assert len(sent) == 1, "opted out"
+
+
+def test_plugin_manifests_are_well_formed() -> None:
+    base = ROOT / "src/distill/integrations/claude_code"
+    market = json.loads((base / ".claude-plugin/marketplace.json").read_text())
+    assert market["plugins"][0]["source"] == "./plugins/distill"
+    plugin = base / "plugins/distill"
+    assert json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"] == "distill"
+    mcp = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["distill"]
+    assert mcp["type"] == "http" and mcp["url"].endswith("/mcp")
+    hooks = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
+    assert hooks["SessionEnd"][0]["hooks"][0]["timeout"] >= 5
+    assert (plugin / "skills/org-knowledge/SKILL.md").read_text().startswith("---\nname:")
+
+
+# -- connecting people's agents ---------------------------------------------------------------
+
+@pytest.fixture
+def reviewer_app(keyed: App, monkeypatch: pytest.MonkeyPatch) -> App:
+    from distill.config import ApiKeyConfig as K
+
+    monkeypatch.setenv("K_REV", "rev-key")
+    keyed.cfg.serve.api_keys.append(K(name="priya", key_env="K_REV",
+                                      groups=["everyone", "reviewers"]))
+    return keyed
+
+
+def test_people_issue_and_revoke_keys_for_their_agents(reviewer_app: App) -> None:
+    c = TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780")
+    rev = {"Authorization": "Bearer rev-key"}
+    assert c.post("/api/keys", json={"name": "bot"},
+                  headers={"Authorization": "Bearer coder-key"}).status_code == 403
+    # A reviewer cannot hand out more than they can read themselves.
+    r = c.post("/api/keys", json={"name": "spy", "groups": ["leadership"]}, headers=rev)
+    assert r.status_code == 409 and "only grant" in r.json()["detail"]
+    issued = c.post("/api/keys", json={"name": "support-bot", "groups": ["everyone"]},
+                    headers=rev).json()
+    secret = issued["key"]
+    assert secret.startswith("dk_") and issued["prefix"] == secret[:7]
+    me = c.get("/api/me", headers={"Authorization": f"Bearer {secret}"}).json()
+    assert me["name"] == "support-bot" and me["groups"] == ["everyone"] and not me["reviewer"]
+    stored = (reviewer_app.cfg.data_path / "keys.json").read_text()
+    assert secret not in stored, "only the hash is kept"
+    listed = c.get("/api/agents", headers=rev).json()["keys"]
+    assert any(k["name"] == "support-bot" and k["source"] == "issued" for k in listed)
+    assert c.post("/api/keys", json={"name": "support-bot"}, headers=rev).status_code == 409
+    assert c.delete("/api/keys/support-bot", headers=rev).status_code == 200
+    assert c.get("/api/me", headers={"Authorization": f"Bearer {secret}"}).status_code == 401
+
+
+def test_connect_guides_cover_the_platforms(reviewer_app: App) -> None:
+    from distill.connect import guides
+
+    g = guides("https://kb.acme.io/", "dk_x")
+    assert {"claude-code", "claude-desktop", "claude-ai", "cursor", "vscode", "mcp",
+            "claude-agent-sdk", "openai-agents", "langchain", "function-calling",
+            "rest"} <= set(g)
+    assert json.loads(g["cursor"].snippet)["mcpServers"]["distill"]["url"] == \
+        "https://kb.acme.io/mcp"
+    assert json.loads(g["vscode"].snippet)["servers"]["distill"]["type"] == "http"
+    assert "dk_x" in g["claude-ai"].snippet and g["claude-code"].installable
+    c = TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780")
+    d = c.get("/api/connect", headers={"Authorization": "Bearer rev-key"}).json()
+    assert d["url"] == "http://127.0.0.1:8780" and len(d["guides"]) >= 11
+    assert all(d["placeholder"] in x["snippet"] for x in d["guides"])
+
+
+def test_claude_desktop_install_keeps_other_servers(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    import distill.connect as conn
+
+    cfg = tmp_path / "Claude" / "claude_desktop_config.json"
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
+    monkeypatch.setattr(conn, "claude_desktop_config_path", lambda *a: cfg)
+    conn.install_claude_desktop("https://kb.acme.io", "dk_x", "C:/bin/distill.exe")
+    data = json.loads(cfg.read_text())
+    assert data["theme"] == "dark" and "other" in data["mcpServers"]
+    d = data["mcpServers"]["distill"]
+    assert d["args"] == ["mcp", "--url", "https://kb.acme.io"] and d["env"]["DISTILL_KEY"] == "dk_x"
+    assert cfg.with_suffix(".json.bak").exists()
+
+
+def test_stdio_bridge_serves_the_remote_factory_with_the_key(keyed: App) -> None:
+    import asyncio
+
+    from distill.serve.mcp_bridge import build_bridge
+
+    answer(keyed, "How do I deploy billing?", ["everyone"], reporter="claude-code")
+    promote(keyed)
+    kb = _client(keyed, "coder-key")
+    bridge = build_bridge(kb)
+    assert bridge.instructions and bridge.instructions.startswith("# Acme knowledge")
+    names = {t.name for t in asyncio.run(bridge.list_tools())}
+    assert {"ask", "search_knowledge", "flag_knowledge", "list_topics", "get_context"} <= names
+
+    def call(name: str, args: dict[str, Any]) -> str:
+        res = asyncio.run(bridge.call_tool(name, args))
+        blocks = getattr(res, "content", None) or (res[0] if isinstance(res, tuple) else res)
+        return " ".join(getattr(b, "text", "") for b in blocks)
+
+    assert "Deploying the billing service" in call("ask", {"question": "How to deploy billing?"})
+    assert "Globex" not in call("search_knowledge", {"query": "Globex acquisition"})
+    call("flag_knowledge", {"what_is_wrong": "Bridge flag"})
+    assert any(s.text == "Bridge flag" and s.reporter == "claude-code"
+               for s in keyed.index.signals())
+
+
+def test_mcp_behind_a_proxy_accepts_its_public_name_only(keyed: App) -> None:
+    keyed.cfg.auto.public_url = "https://kb.acme.io"
+    headers = {"Accept": "application/json, text/event-stream",
+               "Content-Type": "application/json", "Authorization": "Bearer coder-key"}
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"}}}
+    for base, ok in [("https://kb.acme.io", True), ("http://127.0.0.1:8780", True),
+                     ("http://evil.example", False)]:
+        with TestClient(create_app(keyed), base_url=base) as c:
+            r = c.post("/mcp", headers=headers, json=init)
+            assert (r.status_code == 200) is ok, (base, r.status_code)
+
+
+def test_generic_tool_endpoints_serve_any_platform(keyed: App) -> None:
+    """GET /api/tools + POST /api/tools/call: what distill-agent's MCP bridge (and any
+    non-MCP platform) uses, so tools are defined once, on the server."""
+    c = TestClient(create_app(keyed), base_url="http://127.0.0.1:8780")
+    h = {"Authorization": "Bearer coder-key"}
+    mcp_tools = c.get("/api/tools", params={"format": "mcp"}, headers=h).json()
+    assert {"ask", "search_knowledge", "flag_knowledge", "get_context"} <= \
+        {t["name"] for t in mcp_tools}
+    assert all(t["inputSchema"]["type"] == "object" for t in mcp_tools)
+    assert c.get("/api/tools", params={"format": "nope"}, headers=h).status_code == 422
+
+    def call(name: str, **args: Any) -> dict[str, Any]:
+        r: dict[str, Any] = c.post("/api/tools/call", headers=h,
+                                   json={"name": name, "arguments": args}).json()
+        return r
+
+    a = call("ask", question="How do I deploy billing?")
+    assert not a["is_error"] and a["result"]["citations"]
+    assert "Globex" not in json.dumps(call("search_knowledge", query="Globex acquisition"))
+    assert call("get_context")["result"].startswith("# Acme knowledge")
+    assert call("ask")["is_error"] and "missing argument" in call("ask")["result"]
+    assert call("get_unit", unit_id="ku_nope")["is_error"]
+    assert call("nope")["is_error"]
+    assert not call("flag_knowledge", what_is_wrong="Tools endpoint flag")["is_error"]
+    assert any(s.text == "Tools endpoint flag" and s.reporter == "claude-code"
+               for s in keyed.index.signals())

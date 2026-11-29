@@ -1,0 +1,32 @@
+# distill knowledge factory, as deployed by deploy/docker-compose.yml.
+org: My organization
+data_dir: distill-data
+
+llm:
+  base_url: http://ollama:11434/v1     # the compose service; any OpenAI-compatible server works
+  num_ctx: 8192
+  models:
+    fast: qwen3:4b
+    strong: qwen3:4b                   # e.g. qwen3:14b with a bigger GPU
+
+embedding:
+  provider: fastembed
+
+sources:
+  - name: docs
+    type: folder
+    path: docs
+    acl: [everyone]
+
+serve:
+  host: 0.0.0.0
+  port: 8780
+  default_groups: [everyone]
+
+auto:
+  ingest_every_minutes: 10
+  sleep_at: "02:00"
+  sleep_when_buffer: 150
+  sleep_when_flags: 3
+  notify_webhook_env: DISTILL_WEBHOOK
+  # public_url: https://distill.example.com

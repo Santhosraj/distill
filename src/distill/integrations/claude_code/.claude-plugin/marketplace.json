@@ -1,0 +1,14 @@
+{
+  "name": "distill",
+  "description": "distill: an organization's curated knowledge for Claude Code (self-hosted).",
+  "owner": {
+    "name": "distill"
+  },
+  "plugins": [
+    {
+      "name": "distill",
+      "source": "./plugins/distill",
+      "description": "Your organization's curated knowledge in every Claude Code session: cited answers, the most-used knowledge loaded at session start, and finished sessions handed to the curator."
+    }
+  ]
+}

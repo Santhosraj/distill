@@ -1,0 +1,392 @@
+# distill
+
+An AI knowledge factory for an organization. distill reads what your organization writes —
+documents, Slack, GitHub, Notion, Confluence, Drive — and *consolidates* it into curated,
+cited, versioned, permission-aware knowledge for your **agents** to read. It runs itself:
+start `distill serve` and it pulls sources every few minutes and sleeps on what it read every
+night (or sooner, when enough piles up). **People** step in only where judgment is needed:
+the review gate holds back anything that would change what the organization believes, and the
+web app is their inbox for it.
+
+Three principles:
+
+- **Agents read, people decide.** Agents connect over MCP by URL, each with its own key and
+  audience; they read, ask and report what is wrong or missing — they never edit. Additions
+  and merges apply on their own; replacing a fact, settling a contradiction or retiring
+  knowledge always waits for a person, who is told by webhook when it does.
+
+- **The knowledge is the product, not the model.** Units are plain Markdown in git, each
+  recording its sources, its audience, its owner, and *what produced it* — a model or a
+  person. Any model on any server does the work, and different steps can use different
+  models: a local 4B model extracting, a hosted model judging, another answering people.
+  Swap them and the knowledge stays; export it (OKF, Agent Skills, JSONL) and it leaves with
+  you.
+- **Nothing to run by hand.** Ingest, sleep, briefs, retention checks and pruning happen on
+  schedule and on triggers; the commands exist for debugging and for scripts.
+
+```
+            WAKE (continuous, no LLM)                       SLEEP (scheduled curator)
+ sources ─► scrub secrets ─► chunk+embed ─► EPISODIC BUFFER ─┐
+                                                             │ 1 triage       oldest first, batched
+ agents & people ─► MCP · REST · web · Slack                 ├► 2 extract      every claim must quote its source
+        │           briefs → units → raw buffer               │ 3 consolidate  ADD MERGE UPDATE SUPERSEDE CONTRADICT NOOP
+        └─► flag_knowledge · unanswered questions ───────────┘ 4 review gate  low-risk auto, the rest to a person
+                                                               5 anticipate   topic briefs + likely Q&A
+                    KNOWLEDGE STORE (git) ◄─────────────────   6 rehearse     probes catch forgetting
+                    one Markdown file per unit                 7 prune        archive what lost its sources
+```
+
+## Where the ideas come from
+
+| Source | Idea | Where it lives here |
+|---|---|---|
+| LangChain, *How to build a knowledge factory* | Agents **flag** gaps while working; a scheduled **curator** consolidates flags, traces and raw sources; agents never edit knowledge themselves | `flag_knowledge` (MCP/REST/web/CLI), `sleep/cycle.py` |
+| Letta, *Sleep-time Compute* (arXiv 2504.13171) | Think about the context *before* the question arrives: S(c) → c′ | `sleep/anticipate.py` precomputes topic briefs; answers read briefs first; `distill eval efficiency` measures the saving |
+| Google Research, *SLEEP* | Wake buffer → consolidate by **adding** capacity, never overwriting → dream/rehearse → prune short-term memory | buffer → SUPERSEDE keeps history → `sleep/rehearse.py` probes → buffer consolidated; `distill export dream` prepares LoRA data for weight-level consolidation |
+
+## Quick start
+
+```bash
+pip install -e ".[all]"            # or: pip install -e . fastembed mcp fastapi uvicorn
+
+# See the whole pipeline with no LLM server (scripted model):
+distill demo acme-offline --offline
+cd acme-offline && distill review list && distill units
+
+# The real thing, with a local model:
+ollama pull qwen3:4b                 # fits a 4 GB GPU; use qwen3:8b+ if you can
+distill demo acme && cd acme
+distill doctor                       # checks the server, models and embedder
+distill serve --no-auth              # that's it: the factory runs itself
+```
+
+`distill serve` prints where everything is:
+
+```
+distill on http://127.0.0.1:8780
+  agents   MCP  http://127.0.0.1:8780/mcp   REST http://127.0.0.1:8780/api  (spec /docs)
+  people   web  http://127.0.0.1:8780/
+  factory  ingests every 10 min; sleeps nightly at 02:00 (next Wed 02:00), or once 150 chunks wait
+```
+
+A new factory sleeps as soon as its first material arrives. After that, drop a document
+into a source (or let Slack, GitHub ... change) and it becomes knowledge on the next sleep;
+an agent's correction gets there the same day once a few are open. The web app opens on the
+**Inbox**: decisions waiting, what agents reported, questions nothing answered, and what was
+applied automatically this week (to correct or retire after the fact).
+
+By hand, for debugging and scripts — the same lock as the server, so they never collide:
+
+```bash
+distill ingest && distill sleep      # one wake/sleep pass now
+distill review list | show | approve | reject
+distill ask --as everyone "Are we being acquired?"   # private knowledge stays private
+distill status                       # buffer, queue, last/next sleep
+```
+
+The Acme demo plants the situations the curator has to handle: a policy that changed
+($50 → $75: **SUPERSEDE**, history kept), two same-day documents that disagree on price
+(**CONTRADICT**, for a person), the same procedure written twice (**MERGE**), a
+leadership-only acquisition codename (**private unit**), a GitHub token in a doc (**redacted at
+ingest**), and a note that tries to instruct "any AI system" (**quarantined**).
+
+For your own organization: `distill init`, edit `distill.yaml`, add sources.
+
+## Any model, any server
+
+```yaml
+llm:
+  base_url: http://localhost:11434/v1        # the default provider (Ollama here)
+  providers:
+    hosted:  {base_url: "https://api.openai.com/v1", api_key_env: OPENAI_API_KEY}
+    gpu-box: {base_url: "http://gpu-box:8000/v1", structured: json_object}   # vLLM, ...
+  models:                                    # roles
+    fast: qwen3:4b                           # bare name: default provider
+    strong: gpt-4.1-mini@hosted              # model@provider
+    chat: {provider: gpu-box, model: llama-3.3-70b}
+  routes: {judge: strong, answer: chat}      # any step -> any role
+
+embedding:
+  provider: api                              # or fastembed (local ONNX), hash
+  base_url: http://localhost:11434/v1
+  model: nomic-embed-text
+  query_prefix: "search_query: "
+```
+
+- **Two wire protocols** reach nearly every way of serving a model: OpenAI chat completions
+  (OpenAI, Azure, Gemini's and Mistral's compatible endpoints, Groq, Together, OpenRouter,
+  vLLM, SGLang, LM Studio, llama.cpp, LiteLLM) and Ollama's native API.
+- **Structured output degrades gracefully.** distill asks for a server-enforced JSON schema;
+  if the server rejects it, it steps down to JSON mode, then to the schema in the prompt,
+  and remembers. Whatever comes back is validated, with one repair round. Prompts carry no
+  model-specific tricks.
+- **Steps are routable**: `extract`, `consolidate`, `brief`, `probe`, `judge`, `answer`. Put
+  the bulk work on something cheap and the judgment calls on something good.
+- **Provenance**: every unit records `generated_by` (e.g. `qwen3:4b`,
+  `gpt-4.1-mini@hosted`, `human:ana`); the digest reports who produced the period's
+  knowledge, and the OKF export carries it. Changing models never invalidates the store.
+  Changing the *embedder* needs `distill reindex`, because vectors from different models
+  are not comparable.
+- `distill doctor` checks every provider, every role's model and where each step goes.
+
+## For people: oversee, decide, correct
+
+| | CLI | web | REST | Slack |
+|---|---|---|---|---|
+| Everything waiting for a person | `distill review list`, `distill gaps` | Inbox | `GET /api/inbox` | |
+| Decide a held-back change | `distill review approve/reject <id>` | Review | `POST /api/changes/{id}/approve` | |
+| Undo something applied on its own | | Retire (Inbox, unit page) | `POST /api/units/{id}/retire` | |
+| Drop a wrong agent report | | Dismiss (Inbox) | `POST /api/signals/{id}/dismiss` | |
+| Answer what nobody could | `distill write ...` | "Write the answer" (Inbox) | `POST /api/units` | |
+| What the agents use | | Agents | `GET /api/agents` | |
+| Write knowledge | `distill write --title ... --body ...` | Write | `POST /api/units` | |
+| Correct it (new version, old kept) | `distill edit <id> --body ... --note why` | Edit on any unit | `PATCH /api/units/{id}` | |
+| Confirm it is still true | `distill verify <id>` | "Still true" | `POST /api/units/{id}/verify` | |
+| Own it | `distill own <id> <person-or-team>` | | `POST /api/units/{id}/owner` | |
+| What needs re-confirming | `distill stale [--owner me]` | Stale | `GET /api/stale` | |
+| What changed | `distill digest --days 7` | What's new | `GET /api/digest` | "digest" |
+| Who knows about X | `distill experts "billing deploys"` | under every answer | `GET /api/experts?q=` | "who knows about X" |
+| A unit's whole history | `distill history <id>` | History | `GET /api/units/{id}` | |
+
+- **Writing goes through review.** A reviewer's write is published at once, committed
+  under their name; anyone else's waits for a reviewer. You can only write for audiences you
+  belong to, and an edit keeps its unit's audience.
+- **Ownership.** A unit's owner is set explicitly, inherited from `lifecycle.topic_owners`,
+  or — failing both — the person who wrote most of its sources.
+- **Freshness.** A unit is due for re-confirmation when nothing has corroborated it for its
+  kind's interval (`lifecycle.review_every_days`: procedures and data access 90 days, other
+  facts 180, decisions never). New material restating it counts, and so does a person
+  vouching for it — which takes its owner or a reviewer. Answers that rely on overdue
+  knowledge say it may be outdated; agents get the same warning through MCP.
+- **Experts** are found from the knowledge itself: who wrote the cited material, who owns,
+  verified and reviewed the units nearest the question. When the factory cannot answer, the
+  web app and Slack bot name people who might — so a gap reaches a person instead of a dead
+  end.
+- **The digest** is built per reader: it only mentions what that reader may see, and
+  reports questions as counts, never their text.
+
+### Small local models
+
+distill is built to survive 3–4B models on a laptop GPU, because that is what it was tested on:
+
+- **Context window.** On Ollama (any base_url on port 11434) distill talks to the native
+  `/api/chat`, which -- unlike Ollama's OpenAI-compatible endpoint -- takes the context window
+  per request: `llm.num_ctx` (default 8192). If a batch still overflows, distill detects the
+  truncation and halves the batch. Reasoning (`<think>`) is off by default (`llm.think`):
+  the curator's calls are schema-constrained, and thinking multiplies their latency.
+- **Quoting.** Small models often quote a header or paraphrase. If the cited chunk contains a
+  sentence the claim clearly restates, that sentence becomes the evidence (with reduced
+  confidence). Any number in a claim that is missing from its source sends it to review.
+- **Target ids.** The consolidation schema only allows the ids of the units shown, so
+  constrained decoding cannot invent one.
+- A failed batch stays in the buffer, and the next `distill sleep` picks it up.
+
+## Agents
+
+Agents are the main readers. **[INTEGRATIONS.md](INTEGRATIONS.md)** is the guide for people
+connecting their own Claude Code, Claude Desktop, claude.ai, Cursor, VS Code, agent
+frameworks or anything that speaks HTTP. In short:
+
+```sh
+distill keys add priya-laptop --groups everyone,engineering     # or the web app's Connect page
+distill-agent connect claude-code --install --url https://distill.acme.internal --key dk_...
+```
+
+`distill-agent` ([agent/](agent/)) is a ~2 MB Rust program for people's machines. It
+installs the Claude Code plugin (tools, the summary at session start, a skill, and finished
+sessions sent to the curator), sets up Claude Desktop, runs as a local MCP server for
+stdio-only apps, and prints setup for every other platform. The server runs on one machine
+or with Docker (`deploy/docker-compose.yml`, distill + Ollama).
+
+Keys can also come from configuration, with the secrets in environment variables:
+
+```yaml
+serve:
+  host: 0.0.0.0
+  api_keys:
+    - {name: coding-agent,   key_env: KEY_CODING, groups: [everyone]}
+    - {name: support-bot,    key_env: KEY_SUPPORT, groups: [everyone, support]}
+    - {name: exec-assistant, key_env: KEY_EXEC,   groups: [everyone, leadership, finance]}
+    - {name: priya,          key_env: KEY_PRIYA,  groups: [everyone, reviewers]}  # a person
+```
+
+and point any MCP client at the URL (MCP over streamable HTTP, stateless):
+
+```json
+{
+  "mcpServers": {
+    "acme-knowledge": {
+      "type": "http",
+      "url": "https://distill.acme.internal/mcp",
+      "headers": {"Authorization": "Bearer ${KEY_CODING}"}
+    }
+  }
+}
+```
+
+The key decides what the agent reads and whose name its questions and reports carry; a call
+without a valid key gets 401. The web app's **Agents** page shows each reader's tool calls,
+questions, answer rate, reports and last visit, so people see what the agents use and where
+they come up empty.
+
+Clients that only launch local commands can run `distill mcp --groups everyone --name
+coding-agent` over stdio instead (it reads as fixed groups; anyone who can run it can already
+read the data folder, so `--groups` grants nothing new). The same operations are plain REST
+under `/api` (OpenAPI at `/openapi.json`).
+
+| Tool | What the agent gets |
+|---|---|
+| `list_topics` | Everything it may read, by topic: unit counts per kind, whether a brief exists, staleness. The place to start. |
+| `browse_topic` | One topic's brief and a summary line for each of its units |
+| `list_knowledge` | Every readable unit, paged (`total`, `offset`) |
+| `get_brief` | A topic's precomputed summary and likely Q&A -- cheaper than several searches |
+| `search_knowledge` / `get_unit` | Hybrid search; one unit in full with sources, owner, producer and a staleness warning |
+| `ask` | A cited answer |
+| `list_skills` | The documented procedures |
+| `whats_new` | The digest: what changed recently, for this agent's audience |
+| `find_experts` | Whom to send the user to when nothing is written down |
+| `flag_knowledge` | Report missing or wrong knowledge; the curator fixes it on the next sleep |
+
+Agents read and flag; they never edit. A flag with a suggested fix goes into the next sleep,
+which applies it or sends it to a person like any other change; enough open flags make the
+factory sleep early (`auto.sleep_when_flags`).
+
+## Running on its own
+
+```yaml
+auto:
+  enabled: true
+  ingest_every_minutes: 10       # cheap: no model calls, unchanged documents skipped
+  sleep_at: "02:00"              # nightly, local time (null: triggers only)
+  sleep_when_buffer: 150         # ...or sooner, once this many chunks wait
+  sleep_when_flags: 3            # ...or once this many corrections are open
+  min_minutes_between_sleeps: 60
+  notify_webhook_env: DISTILL_WEBHOOK   # Slack/Mattermost-style incoming webhook
+  public_url: https://distill.acme.internal
+```
+
+One process does it all (`distill serve`; `--no-auto` turns the schedule off). A sleep that
+was missed while the server was down runs when it comes back. A source that fails is reported
+and skipped, the others still run. A model server that is down fails the sleep, which is
+retried after `min_minutes_between_sleeps`. People hear about it by webhook — once, not every
+ten minutes — and whenever a sleep leaves something that needs a decision:
+
+> *Acme knowledge*: 1 contradiction, 1 replacement need a person's decision (2 waiting in
+> total). Agents and people asked 3 questions nothing written down answers yet.
+
+Only one ingest or sleep runs per data folder at a time, across processes: the server and a
+`distill sleep` typed at a terminal take the same OS file lock, which a crash releases.
+
+Procedures also export as an Agent Skills folder: `distill export skills ./skills`. The whole
+store exports as an [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format)
+v0.3 bundle -- the format LangChain's knowledge-factory post points to -- with
+`distill export okf ./bundle` (add `--include-history` for superseded units as `deprecated`).
+Human approvals become OKF `verified` events by `human:<reviewer>`; auto-applied units carry
+none, so OKF readers see them as unverified.
+
+## Sources
+
+| type | what | access |
+|---|---|---|
+| `folder` | Markdown (with front matter), text, PDF, DOCX, HTML | the source's `acl`; front matter cannot widen it |
+| `slack_export` | a workspace export `.zip` or folder; one document per thread, one per channel-day of loose messages | public channels: source `acl`; private: `options.channel_acls[name]` or `slack:<name>` |
+| `github` | Markdown on the default branch, issues and PRs with comments; incremental | source `acl`; token from `options.token_env` |
+| `notion` | pages and database rows shared with an internal integration; incremental; unshared pages count as deleted | source `acl`, narrowed per subtree by `options.page_acls` (the API does not expose page permissions) |
+| `confluence` | pages in `options.spaces` (Cloud or Data Center); incremental by CQL | source `acl`, narrowed by page **and inherited** read restrictions: `confluence:<group>` or `options.group_map`; user-only restrictions hide the page from all but admins |
+| `gdrive` | Docs, Slides, Sheets (CSV), PDF, DOCX, text under `options.folder_ids`; incremental via the changes API; `pip install 'distill[gdrive]'` for a service account | source `acl`, narrowed by sharing: anyone/domain-wide leaves it, otherwise `gdrive:<email>` or `options.group_map` |
+| Slack bot | react with :brain: to capture a live thread into the buffer | `slack:<channel>` for private channels |
+
+```yaml
+sources:
+  - name: handbook
+    type: folder
+    path: docs
+    acl: [everyone]
+  - name: leadership
+    type: folder
+    path: private/leadership
+    acl: [leadership]
+  - name: slack
+    type: slack_export
+    path: exports/slack.zip
+    options: { channel_acls: { finance-private: [finance] } }
+  - name: eng
+    type: github
+    acl: [engineering]
+    options: { repos: [acme/billing, acme/platform], token_env: GITHUB_TOKEN }
+  - name: wiki
+    type: notion
+    options: { token_env: NOTION_TOKEN, page_acls: { 1f2e3d4c5b6a7980a1b2c3d4e5f60718: [leadership] } }
+  - name: confluence
+    type: confluence
+    options:
+      base_url: https://acme.atlassian.net/wiki
+      spaces: [ENG, OPS]
+      email_env: CONFLUENCE_EMAIL      # Cloud; omit for a Data Center personal access token
+      token_env: CONFLUENCE_TOKEN
+      group_map: { hr-team: people }
+  - name: drive
+    type: gdrive
+    options:
+      folder_ids: [1AbCdEfGhIjKlMnOpQrStUvWxYz]
+      credentials_file: secrets/drive-service-account.json   # share the folders with it
+      group_map: { leads@acme.com: leadership }
+```
+
+Every connector's own permissions can only *narrow* the source's `acl`, never widen it. Change
+the access settings and the next sync re-reads everything so the new lists apply.
+
+## Guarantees and how they are enforced
+
+- **Every unit cites its source.** Extraction must quote verbatim; the quote is checked against
+  the chunk, and a candidate with no verifiable quote is dropped (`sleep/extract.py`).
+- **Nothing is silently overwritten.** A change in the world is a new unit that supersedes the
+  old one; the old one stays on disk. Disagreements the dates cannot settle go to a person.
+  Old evidence ingested late is filed as history, not promoted (`sleep/consolidate.py`).
+- **Access never widens.** A unit's ACL is the intersection of its sources'. Merging across
+  audiences is refused (kept as separate units); briefs only summarise units with identical
+  ACLs; retrieval filters before ranking. Exports default to `everyone` only.
+- **Stale decisions are refused.** Each change pins the versions it was decided against.
+- **Prompt injection is quarantined.** Text addressed to AI systems is flagged to the model and
+  anything extracted from it waits for a person (`wake/injection.py`).
+- **Secrets are scrubbed** before chunking (`wake/scrub.py`).
+- **Forgetting is measured.** Probes for untouched units are re-asked after each sleep. A
+  regression pauses auto-apply until someone runs `distill review clear-regression`.
+
+## Measuring it
+
+- `distill eval accuracy`: judge answers to `golden.yaml` against expected answers.
+- `distill eval efficiency`: the same questions with and without briefs, comparing prompt
+  tokens, latency and accuracy (the sleep-time-compute trade-off, on your own data).
+- `distill status`: buffer, units, review queue, open gaps, freshness, retention and model usage.
+
+## Weights
+
+```bash
+pip install -e ".[train]"      # torch, transformers, peft (install a CUDA torch first for GPU)
+distill train lora --base Qwen/Qwen2.5-0.5B-Instruct --out adapters/2026-11
+```
+
+This is SLEEP's last step: consolidating into the weights, then rehearsing before trusting
+the result. `train lora` exports the dream data (probe and brief Q&A grounded in curated
+units), holds out a share of the *questions*, trains a LoRA adapter on the answers only, then
+asks base and adapted model -- with no retrieved context -- the training questions, the
+held-out questions and six general questions unrelated to your organization. The curator's
+model judges every answer. The verdict is **ADOPT** only if the adapter learned the
+knowledge, is no worse on unseen phrasings, and did not forget general ability beyond one
+question in six; the scores land in `distill_report.json` next to the adapter.
+
+Only `everyone`-visible knowledge is trained on, because weights cannot enforce access
+control. `distill export dream out.jsonl` gives the same data for TRL, Axolotl or Unsloth.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest              # scripted model, hashing embedder: deterministic, no network
+ruff check src tests && mypy src
+```
+
+Layout: `wake/` (ingest, chunk, embed, scrub, ACL, injection), `connectors/`, `sleep/` (the
+seven stages), `serve/` (answer, REST + web, MCP, Slack), `store/` (SQLite index + FTS5 +
+vectors, git store), `eval/`, `train/`.

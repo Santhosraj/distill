@@ -1,0 +1,109 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "distill"
+version = "0.1.0"
+description = "An AI knowledge factory: a wake/sleep curator that turns an organization's raw material into curated, versioned, permission-aware knowledge for agents and people."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Santhosraj Arumugam", email = "arumugam@nunnarilabs.com" }]
+keywords = ["knowledge-management", "llm", "agents", "mcp", "continual-learning", "rag"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
+dependencies = [
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "typer>=0.12",
+  "rich>=13.7",
+  "structlog>=24.1",
+  # The LLM layer speaks the OpenAI-compatible chat-completions protocol directly, so any
+  # local server (Ollama, vLLM, LM Studio, llama.cpp) works without a vendor SDK.
+  "httpx>=0.27",
+  "numpy>=1.26",
+  # Document text extraction for the folder connector.
+  "pypdf>=4.0",
+  "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+# Local ONNX sentence embeddings. Without it distill falls back to a hashing embedder that
+# needs nothing, which is fine for tests and small corpora but weaker at semantic matching.
+embed = ["fastembed>=0.3"]
+mcp = ["mcp>=1.2"]
+server = ["fastapi>=0.115", "uvicorn>=0.30"]
+slack = ["slack-bolt>=1.18"]
+# Google Drive with a service account. Notion and Confluence need nothing beyond httpx.
+gdrive = ["google-auth>=2.29", "requests>=2.31"]
+# Weight-level consolidation (`distill train lora`). Install the torch build that matches your
+# GPU first (https://pytorch.org/get-started/locally/) if you want CUDA.
+train = ["torch>=2.3", "transformers>=4.56", "peft>=0.13"]
+all = [
+  "fastembed>=0.3",
+  "mcp>=1.2",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "slack-bolt>=1.18",
+  "google-auth>=2.29",
+  "requests>=2.31",
+]
+dev = [
+  "pytest>=8.0",
+  "httpx>=0.27",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "mcp>=1.2",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "types-PyYAML",
+]
+
+[project.scripts]
+distill = "distill.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+distill = ["py.typed", "serve/static/**/*", "fixtures/acme/**/*", "integrations/**/*",
+           "integrations/**/.claude-plugin/*", "integrations/**/.mcp.json"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+# A word list written as one split string reads better than 40 quoted items.
+ignore = ["SIM905"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "E501"]
+# FastAPI declares dependencies and bodies in parameter defaults; B008 cannot tell that
+# idiom from the shared-mutable-default bug it exists to catch.
+"src/distill/serve/api.py" = ["B008"]
+# The CLI's typer.Option(...) defaults are the same declarative idiom.
+"src/distill/cli.py" = ["B008"]
+# Prompts are prose; wrapping them to 100 columns would only make them harder to edit.
+"src/distill/prompts.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+[[tool.mypy.overrides]]
+module = ["fastembed.*", "docx.*", "slack_bolt.*", "uvicorn.*", "google.*", "torch.*",
+          "transformers.*", "peft.*"]
+ignore_missing_imports = true

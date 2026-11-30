@@ -34,3 +34,15 @@ anything that changes what the organization believes.
 
 Your finished session is also sent to the curator (unless the user turned that off), so
 corrections the user makes in conversation can become knowledge after review.
+
+## If you run the factory (reviewer keys)
+
+With a reviewer key, the server also offers tools to run the factory:
+- `inbox`, `list_pending`, `show_change`: look up what needs a decision.
+- `approve_change`, `reject_change`, `retire_unit`, `confirm_unit`, `dismiss_report`: act on it.
+- `issue_key`, `revoke_key`: manage agents' access.
+- `factory_status`, `run_now`: check and drive the factory.
+
+`/distill:inbox` and `/distill:review` walk through them. Show the person what a change would
+do before they decide, and never approve, reject, retire or revoke anything they did not
+explicitly decide on.

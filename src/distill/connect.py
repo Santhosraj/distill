@@ -88,6 +88,18 @@ def guides(url: str, key: str | None = None, *, distill_cmd: str = "distill"
                 "env": {"DISTILL_URL": url, "DISTILL_KEY": k}}}}),
             installable=True),
         Guide(
+            "codex", "Codex (CLI and IDE)", "mcp",
+            "The knowledge, and for reviewer keys the tools to run the factory, in Codex. Codex "
+            "loads the factory's summary as server guidance at the start of a session, and "
+            "asks before running tools that change something.",
+            steps=[f"distill-agent connect codex --url {url} --key {k} --install",
+                   "or add the snippet to the file below, and set the DISTILL_KEY environment "
+                   "variable to your key; then restart Codex. `/mcp` in Codex lists distill."],
+            file="~/.codex/config.toml",
+            snippet=(f'[mcp_servers.distill]\nurl = "{mcp_url}"\n'
+                     f'bearer_token_env_var = "DISTILL_KEY"   # DISTILL_KEY={k}'),
+            lang="toml", installable=True),
+        Guide(
             "claude-ai", "Claude (claude.ai)", "mcp",
             "Add the factory as a custom connector. claude.ai connects from Anthropic's cloud, "
             "so the factory must be reachable over public HTTPS.",

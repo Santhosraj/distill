@@ -61,6 +61,10 @@ impl Client {
         r.call().map_err(describe)?.into_string().map_err(|e| e.to_string())
     }
 
+    pub fn delete_json(&self, path: &str) -> Result<Value, String> {
+        self.request("DELETE", path).call().map_err(describe)?.into_json().map_err(|e| e.to_string())
+    }
+
     pub fn post_json(&self, path: &str, body: &Value) -> Result<Value, String> {
         self.request("POST", path)
             .send_json(body.clone())

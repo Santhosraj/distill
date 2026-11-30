@@ -82,7 +82,7 @@ def _ref(v: Any) -> Any:
 
 PURPOSE_ROLES: dict[str, str] = {
     "extract": "fast", "probe": "fast", "judge": "fast",
-    "consolidate": "strong", "brief": "strong", "answer": "strong",
+    "consolidate": "strong", "brief": "strong", "answer": "strong", "assistant": "strong",
 }
 """Which role each step of the pipeline uses unless ``llm.routes`` says otherwise."""
 

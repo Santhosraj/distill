@@ -41,7 +41,6 @@ from ..model import (
     ChangeStatus,
     Kind,
     KnowledgeUnit,
-    Op,
     Signal,
     SignalKind,
     SignalStatus,
@@ -58,7 +57,7 @@ from ..store.search import search_chunks, search_units
 from ..wake.acl import visible
 from ..wake.ingest import IngestStats, ingest_document
 from ..wake.traces import trace_document
-from . import catalog
+from . import catalog, operator
 from .answer import answer
 from .context import build_context
 
@@ -130,6 +129,20 @@ class EditIn(BaseModel):
 class ToolCallIn(BaseModel):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatMessage(BaseModel):
+    role: str = "user"
+    content: str
+
+
+class AssistantIn(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1)
+
+
+class ExecuteIn(BaseModel):
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
 
 
 class KeyIn(BaseModel):
@@ -256,6 +269,9 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     def caller(request: Request) -> Caller:
         return identify(request.headers)
 
+    def _actor(c: Caller) -> operator.Actor:
+        return operator.Actor(c.name, list(c.groups), c.reviewer)
+
     mcp_server: Any = None
     mcp_app: Any = None
     if mcp:
@@ -270,7 +286,7 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
                 return list(cfg.serve.default_groups), agent
             return c.groups, c.name
 
-        mcp_server = build_server(app, resolve=resolve)
+        mcp_server = build_server(app, resolve=resolve, automation=automation)
         mcp_app = mcp_server.streamable_http_app(
             streamable_http_path="/mcp", stateless_http=True, json_response=True,
             host=cfg.serve.host, transport_security=_transport_security(cfg))
@@ -304,7 +320,8 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     async def _distill_error(_request: Request, exc: DistillError) -> Any:
         from fastapi.responses import JSONResponse
 
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
+        status = 403 if isinstance(exc, operator.NotAllowed) else 409
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
 
     @api.get("/", response_class=HTMLResponse)
     def index_page() -> str:
@@ -329,34 +346,46 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         """Everything that waits for a person, in one call: the review queue, what agents
         reported, what they could not get answered, what went stale, and what the factory
         applied on its own this week (to check after the fact)."""
-        pending = [ch for ch in app.index.changes(status=ChangeStatus.PENDING)
-                   if ch.needs_review and _change_visible(ch, c, app)]
-        sigs = [s for s in app.index.signals(SignalStatus.OPEN) if visible(s.acl, c.groups)]
-        week = utcnow() - timedelta(days=7)
-        auto = [ch for ch in app.index.changes(status=ChangeStatus.APPLIED)
-                if ch.op != Op.NOOP and not ch.needs_review and ch.decided_by is None
-                and ch.unit is not None and ch.unit.kind != Kind.BRIEF
-                and ch.decided_at is not None and ch.decided_at >= week
-                and _change_visible(ch, c, app)]
-        by_op: dict[str, int] = {}
-        for ch in pending:
-            by_op[ch.op.value] = by_op.get(ch.op.value, 0) + 1
-        return {
-            "review": len(pending),
-            "review_by_op": by_op,
-            "reports": [s.model_dump(mode="json") for s in sigs
-                        if s.kind != SignalKind.UNANSWERED],
-            "gaps": [s.model_dump(mode="json") for s in sigs
-                     if s.kind == SignalKind.UNANSWERED],
-            "stale": len(stale_units(app, c.groups)),
-            "automatic": [{"id": ch.id, "op": ch.op.value,
-                           "at": ch.decided_at.isoformat() if ch.decided_at else None,
-                           "rationale": ch.rationale,
-                           "unit": _unit_out(ch.unit) if ch.unit else None}
-                          for ch in sorted(auto, key=lambda ch: ch.decided_at or week,
-                                           reverse=True)[:40]],
-            "auto": automation.status() if automation else {"enabled": False},
-        }
+        return operator.inbox(app, _actor(c), automation, unit_out=_unit_out)
+
+    @api.get("/api/pending")
+    def pending(c: Caller = Depends(caller)) -> list[dict[str, Any]]:
+        """Changes waiting for a decision, numbered (the numbers work wherever an id does)."""
+        return operator.pending(app, _actor(c))
+
+    @api.get("/api/pending/{ref}")
+    def pending_one(ref: str, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """One change in full: proposed text, what it replaces, the evidence."""
+        return operator.show_change(app, _actor(c), ref)
+
+    # -- the operator agent: run the factory by talking to it ------------------------------
+
+    @api.post("/api/assistant")
+    def assistant_turn(body: AssistantIn, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """One turn of the operator agent. Look-ups run; a change comes back as a
+        ``proposal`` for the person to confirm with POST /api/assistant/execute."""
+        from . import assistant
+
+        actor = _actor(c)
+        turn = assistant.run_turn(app, assistant.build_tools(app, actor, automation),
+                                  [m.model_dump() for m in body.messages], who=c.name,
+                                  reviewer=c.reviewer)
+        return {"reply": turn.reply, "proposal": turn.proposal, "steps": turn.steps}
+
+    @api.post("/api/assistant/execute")
+    def assistant_execute(body: ExecuteIn, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """Carry out a change the person confirmed."""
+        from . import assistant
+
+        actor = _actor(c)
+        try:
+            result = assistant.execute(assistant.build_tools(app, actor, automation),
+                                       body.tool, body.args, reviewer=c.reviewer)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except (ValueError, KeyError) as e:
+            raise HTTPException(422, str(e)) from e
+        return {"ok": True, "result": result}
 
     @api.get("/api/agents")
     def agents(days: int = 30, c: Caller = Depends(caller)) -> dict[str, Any]:

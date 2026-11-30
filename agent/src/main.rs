@@ -1,7 +1,8 @@
-//! distill-agent: connect agents and people to a distill knowledge factory.
+//! distill-agent: run and connect to a distill knowledge factory from the terminal.
 //!
 //! One small program for the machines people work on -- nothing else to install:
 //!
+//!   distill-agent                                   # the operator console
 //!   distill-agent login --url https://distill.acme.io --key dk_...
 //!   distill-agent connect claude-code --install     # the Claude Code plugin
 //!   distill-agent connect claude-desktop --install  # Claude Desktop, via `distill-agent mcp`
@@ -13,6 +14,7 @@
 mod api;
 mod config;
 mod connect;
+mod console;
 mod hook;
 mod mcp;
 
@@ -31,11 +33,32 @@ struct Cli {
     #[arg(long, global = true)]
     key: Option<String>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// The operator console (the default): slash commands, or plain words to the factory's
+    /// agent; every change it proposes needs your yes.
+    Console,
+    /// What needs a person: decisions, reports, unanswered questions.
+    Inbox,
+    /// Changes waiting for a decision, numbered.
+    Review,
+    /// One waiting change, as a diff with its evidence.
+    Show { change: String },
+    /// Approve a waiting change (number or id).
+    Approve {
+        change: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Reject a waiting change (number or id).
+    Reject {
+        change: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
     /// Check the URL and key with the factory and remember them on this machine.
     Login,
     /// Forget the saved URL and key.
@@ -62,7 +85,7 @@ enum Cmd {
         #[arg(long)]
         unit: Option<String>,
     },
-    /// Connect an agent platform: list them, print setup, or install (claude-code,
+    /// Connect an agent platform: list them, print setup, or install (claude-code, codex,
     /// claude-desktop).
     Connect {
         platform: Option<String>,
@@ -109,7 +132,14 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let settings = config::resolve(cli.url.clone(), cli.key.clone());
     let client = api::Client::new(&settings);
-    let result: Result<(), String> = match cli.cmd {
+    let st = console::Style::detect();
+    let result: Result<(), String> = match cli.cmd.unwrap_or(Cmd::Console) {
+        Cmd::Console => return ExitCode::from(console::run(&client, &settings.url) as u8),
+        Cmd::Inbox => console::print_inbox(&client, &st),
+        Cmd::Review => console::print_pending(&client, &st),
+        Cmd::Show { change } => console::print_change(&client, &st, &change).map(|_| ()),
+        Cmd::Approve { change, note } => console::decide(&client, &st, true, &change, note.as_deref()),
+        Cmd::Reject { change, note } => console::decide(&client, &st, false, &change, note.as_deref()),
         Cmd::Mcp => return ExitCode::from(mcp::serve(&client) as u8),
         Cmd::Hook(HookCmd::SessionEnd) => return ExitCode::from(hook::session_end(&client) as u8),
         Cmd::Login => (|| {
@@ -164,8 +194,9 @@ fn main() -> ExitCode {
                     Some("claude-desktop") => {
                         connect::install_claude_desktop(&settings, &connect::claude_desktop_config())
                     }
-                    _ => Err("--install supports claude-code and claude-desktop; for other platforms \
-                              run without --install and paste the setup".to_string()),
+                    Some("codex") => connect::install_codex(&settings, &connect::codex_config()),
+                    _ => Err("--install supports claude-code, codex and claude-desktop; for other \
+                              platforms run without --install and paste the setup".to_string()),
                 };
                 done.map(|lines| lines.iter().for_each(|l| println!("✓ {l}")))
             } else {

@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 // The Claude Code plugin ships inside this binary, so installing it needs nothing else.
-const PLUGIN_FILES: [(&str, &str); 5] = [
+const PLUGIN_FILES: [(&str, &str); 7] = [
+    ("plugins/distill/commands/inbox.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/inbox.md")),
+    ("plugins/distill/commands/review.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/review.md")),
     (".claude-plugin/marketplace.json",
      include_str!("../../src/distill/integrations/claude_code/.claude-plugin/marketplace.json")),
     ("plugins/distill/.claude-plugin/plugin.json",
@@ -148,6 +152,61 @@ pub fn install_claude_code(s: &Settings, send_sessions: bool, trace_dirs: &str)
     Ok(done)
 }
 
+pub fn codex_config() -> PathBuf {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".codex"))
+        .join("config.toml")
+}
+
+/// Replace (or add) the `[mcp_servers.distill]` table in a Codex config, leaving the rest.
+pub fn codex_with_distill(existing: &str, mcp_url: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for line in existing.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            skipping = t == "[mcp_servers.distill]" || t.starts_with("[mcp_servers.distill.");
+        }
+        if !skipping {
+            out.push(line);
+        }
+    }
+    let mut text = out.join("\n").trim_end().to_string();
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(&format!(
+        "# The organization's knowledge factory (distill). The key is read from DISTILL_KEY.\n\
+         [mcp_servers.distill]\nurl = \"{mcp_url}\"\nbearer_token_env_var = \"DISTILL_KEY\"\n"));
+    text
+}
+
+pub fn install_codex(s: &Settings, path: &Path) -> Result<Vec<String>, String> {
+    let key = s.key.as_deref().ok_or("--install needs a key: --key dk_... or `distill-agent login`")?;
+    let existing = if path.exists() {
+        fs::copy(path, path.with_extension("toml.bak")).map_err(|e| e.to_string())?;
+        fs::read_to_string(path).map_err(|e| e.to_string())?
+    } else {
+        String::new()
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(path, codex_with_distill(&existing, &format!("{}/mcp", s.url)))
+        .map_err(|e| e.to_string())?;
+    let mut done = vec![format!("added distill to {}", path.display())];
+    if cfg!(windows) {
+        run(&["setx", "DISTILL_KEY", key], None)?;
+        done.push("set DISTILL_KEY for your Windows user (open a new terminal for Codex to see it)".into());
+    } else {
+        done.push("add your key to your shell profile:  export DISTILL_KEY=<your key>".into());
+    }
+    done.push("restart Codex; `/mcp` lists distill".into());
+    Ok(done)
+}
+
 pub fn claude_desktop_config() -> PathBuf {
     if cfg!(windows) {
         std::env::var_os("APPDATA")
@@ -209,13 +268,28 @@ mod tests {
     }
 
     #[test]
+    fn codex_config_keeps_other_servers_and_replaces_ours() {
+        let before = "model = \"o4\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n\
+                      [mcp_servers.distill]\nurl = \"http://old/mcp\"\n\n\
+                      [mcp_servers.distill.tools.ask]\napproval_mode = \"auto\"\n\n[profiles.a]\nk = 1\n";
+        let after = codex_with_distill(before, "https://kb.acme.io/mcp");
+        assert!(after.contains("[mcp_servers.other]") && after.contains("[profiles.a]"));
+        assert!(!after.contains("http://old/mcp") && !after.contains("tools.ask"));
+        assert_eq!(after.matches("[mcp_servers.distill]").count(), 1);
+        assert!(after.contains("url = \"https://kb.acme.io/mcp\"\nbearer_token_env_var = \"DISTILL_KEY\""));
+        assert!(codex_with_distill("", "u").starts_with("# The organization"));
+    }
+
+    #[test]
     fn embedded_plugin_is_well_formed() {
         for (rel, body) in PLUGIN_FILES {
             if rel.ends_with(".json") {
                 serde_json::from_str::<Value>(body).unwrap_or_else(|e| panic!("{rel}: {e}"));
             }
         }
-        let manifest: Value = serde_json::from_str(PLUGIN_FILES[1].1).unwrap();
+        let manifest_text = PLUGIN_FILES.iter().find(|(p, _)| p.ends_with("plugin.json")).unwrap().1;
+        let manifest: Value = serde_json::from_str(manifest_text).unwrap();
+        assert!(PLUGIN_FILES.iter().any(|(p, _)| p.ends_with("commands/review.md")));
         assert_eq!(manifest["name"], "distill");
         assert!(manifest["userConfig"]["key"]["sensitive"].as_bool().unwrap());
     }

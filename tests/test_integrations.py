@@ -405,3 +405,103 @@ def test_generic_tool_endpoints_serve_any_platform(keyed: App) -> None:
     assert not call("flag_knowledge", what_is_wrong="Tools endpoint flag")["is_error"]
     assert any(s.text == "Tools endpoint flag" and s.reporter == "claude-code"
                for s in keyed.index.signals())
+
+
+# -- running the factory from Claude Code, Codex, or the terminal -----------------------------
+
+def _mcp_init(c: TestClient, key: str) -> dict[str, str]:
+    return {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}", "MCP-Protocol-Version": "2025-06-18"}
+
+
+def _rpc_ok(c: TestClient, key: str, method: str, params: dict[str, Any]) -> Any:
+    r = c.post("/mcp", headers=_mcp_init(c, key),
+               json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_reviewers_run_the_factory_from_their_agent(reviewer_app: App) -> None:
+    """Claude Code / Codex with a reviewer key get the operator tools; other agents never
+    see them, and look-ups are marked read-only so clients only ask before changes."""
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        rev = {t["name"]: t for t in _rpc_ok(c, "rev-key", "tools/list", {})["tools"]}
+        coder = {t["name"] for t in _rpc_ok(c, "coder-key", "tools/list", {})["tools"]}
+        assert {"inbox", "show_change", "approve_change", "issue_key"} <= set(rev)
+        assert not coder & {"inbox", "approve_change", "issue_key", "list_pending"}
+        assert rev["inbox"]["annotations"]["readOnlyHint"] is True
+        assert rev["ask"]["annotations"]["readOnlyHint"] is True
+        assert rev["approve_change"]["annotations"]["readOnlyHint"] is False
+        assert rev["reject_change"]["annotations"]["destructiveHint"] is True
+
+        def call(key: str, name: str, args: dict[str, Any]) -> Any:
+            return _rpc_ok(c, key, "tools/call", {"name": name, "arguments": args})
+
+        box = call("rev-key", "inbox", {})
+        assert not box.get("isError") and "pending" in json.dumps(box)
+        pending = json.loads(box["content"][0]["text"])["pending"]
+        sup = next(p for p in pending if p["op"] == "SUPERSEDE")
+        shown = json.loads(call("rev-key", "show_change", {"ref": str(sup["n"])})["content"][0]["text"])
+        assert shown["proposed"]["body"] != shown["current"][0]["body"]
+        done = call("rev-key", "approve_change", {"ref": sup["id"], "note": "checked"})
+        assert json.loads(done["content"][0]["text"])["status"] == "applied"
+        # A non-reviewer agent calling an operator tool anyway is refused.
+        refused = call("coder-key", "approve_change", {"ref": "1"})
+        assert refused["isError"] and "reviewer" in refused["content"][0]["text"]
+
+
+def test_operator_agent_proposes_changes_and_never_makes_them_itself(
+        reviewer_app: App, llm: ScriptedLLM) -> None:
+    steps = iter([{"action": "list_pending", "args": {}},
+                  {"action": "approve", "args": {"ref": "1", "note": "fine"},
+                   "message": "Approve change #1?"}])
+    llm.assistant_fn = lambda _user: next(steps)
+    rev = {"Authorization": "Bearer rev-key"}
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        before = c.get("/api/pending", headers=rev).json()
+        r = c.post("/api/assistant", headers=rev,
+                   json={"messages": [{"role": "user", "content": "approve the first one"}]}).json()
+        assert r["steps"][0]["tool"] == "list_pending" and r["proposal"]["tool"] == "approve"
+        assert r["proposal"]["summary"].startswith("Approve ")
+        assert c.get("/api/pending", headers=rev).json() == before, "nothing done yet"
+        # The person confirms: now it happens.
+        done = c.post("/api/assistant/execute", headers=rev,
+                      json={"tool": "approve", "args": r["proposal"]["args"]}).json()
+        assert done["ok"] and done["result"]["status"] == "applied"
+        assert len(c.get("/api/pending", headers=rev).json()) == len(before) - 1
+        # A non-reviewer cannot execute changes, whatever the agent proposed.
+        assert c.post("/api/assistant/execute", headers={"Authorization": "Bearer coder-key"},
+                      json={"tool": "approve", "args": {"ref": "1"}}).status_code == 403
+
+
+def test_operator_agent_answers_from_lookups(reviewer_app: App, llm: ScriptedLLM) -> None:
+    seen: list[str] = []
+
+    def script(user: str) -> dict[str, Any]:
+        seen.append(user)
+        if "Results so far" not in user:
+            return {"action": "inbox", "args": {}}
+        return {"action": "reply", "message": "2 decisions are waiting."}
+
+    llm.assistant_fn = script
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        r = c.post("/api/assistant", headers={"Authorization": "Bearer rev-key"},
+                   json={"messages": [{"role": "user", "content": "what needs me?"}]}).json()
+    assert r["reply"] == "2 decisions are waiting." and r["proposal"] is None
+    assert "waiting_for_decision" in seen[-1], "the look-up's result reached the model"
+
+
+def test_operator_agent_stops_looping_and_answers(reviewer_app: App, llm: ScriptedLLM) -> None:
+    """A small model that keeps repeating the same look-up is made to answer from it."""
+    def script(user: str) -> dict[str, Any]:
+        if "Now answer the person" in user:
+            return {"action": "reply", "message": "Change #2 came from an agent session."}
+        return {"action": "list_pending", "args": {}}
+
+    llm.assistant_fn = script
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        r = c.post("/api/assistant", headers={"Authorization": "Bearer rev-key"},
+                   json={"messages": [{"role": "user", "content": "which came from a session?"}]})
+    body = r.json()
+    assert body["reply"] == "Change #2 came from an agent session."
+    assert [s["tool"] for s in body["steps"]] == ["list_pending"], "looked up once, not five times"

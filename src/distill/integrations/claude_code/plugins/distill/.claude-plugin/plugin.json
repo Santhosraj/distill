@@ -1,9 +1,16 @@
 {
   "name": "distill",
   "version": "0.3.0",
-  "description": "Connects Claude Code to your organization's distill knowledge factory: curated, cited, permission-aware knowledge as tools, the organization's summary loaded at the start of every session, and finished sessions handed to the curator to learn from.",
-  "author": { "name": "distill" },
-  "keywords": ["knowledge", "memory", "mcp", "organization"],
+  "description": "Connects Claude Code to your organization's distill knowledge factory by signing in (your company or personal account; no keys): curated, cited, permission-aware knowledge as tools, the organization's summary at the start of every session, and -- for reviewers -- the tools to run the factory.",
+  "author": {
+    "name": "distill"
+  },
+  "keywords": [
+    "knowledge",
+    "memory",
+    "mcp",
+    "organization"
+  ],
   "userConfig": {
     "url": {
       "type": "string",
@@ -12,17 +19,10 @@
       "default": "http://127.0.0.1:8780",
       "required": true
     },
-    "key": {
-      "type": "string",
-      "title": "API key",
-      "description": "Your key for the factory (from its Connect page, or `distill keys add`). It decides what you can read.",
-      "sensitive": true,
-      "required": true
-    },
     "send_sessions": {
       "type": "boolean",
       "title": "Send finished sessions to the curator",
-      "description": "Lets the curator learn from corrections you make in conversation. Nothing it learns is published until a reviewer approves it.",
+      "description": "Lets the curator learn from corrections you make in conversation (needs `distill-agent login` once on this computer). Nothing it learns is published until a reviewer approves it.",
       "default": true
     },
     "trace_dirs": {

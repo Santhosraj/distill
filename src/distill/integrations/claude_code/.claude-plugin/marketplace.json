@@ -8,7 +8,12 @@
     {
       "name": "distill",
       "source": "./plugins/distill",
-      "description": "Your organization's curated knowledge in every Claude Code session: cited answers, the most-used knowledge loaded at session start, and finished sessions handed to the curator."
+      "description": "Your organization's curated knowledge in Claude Code -- sign in with your account, no keys. Reviewers also get the tools to run the factory."
+    },
+    {
+      "name": "distill-key",
+      "source": "./plugins/distill-key",
+      "description": "The same, connecting with an API key instead of sign-in."
     }
   ]
 }

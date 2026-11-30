@@ -9,22 +9,35 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// The Claude Code plugin ships inside this binary, so installing it needs nothing else.
-const PLUGIN_FILES: [(&str, &str); 7] = [
-    ("plugins/distill/commands/inbox.md",
-     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/inbox.md")),
-    ("plugins/distill/commands/review.md",
-     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/review.md")),
+// The Claude Code plugins ship inside this binary, so installing needs nothing else:
+// `distill` (sign in, no key) and `distill-key` (an API key).
+const PLUGIN_FILES: [(&str, &str); 13] = [
     (".claude-plugin/marketplace.json",
      include_str!("../../src/distill/integrations/claude_code/.claude-plugin/marketplace.json")),
     ("plugins/distill/.claude-plugin/plugin.json",
      include_str!("../../src/distill/integrations/claude_code/plugins/distill/.claude-plugin/plugin.json")),
     ("plugins/distill/.mcp.json",
      include_str!("../../src/distill/integrations/claude_code/plugins/distill/.mcp.json")),
+    ("plugins/distill/commands/inbox.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/inbox.md")),
+    ("plugins/distill/commands/review.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill/commands/review.md")),
     ("plugins/distill/skills/org-knowledge/SKILL.md",
      include_str!("../../src/distill/integrations/claude_code/plugins/distill/skills/org-knowledge/SKILL.md")),
     ("plugins/distill/README.md",
      include_str!("../../src/distill/integrations/claude_code/plugins/distill/README.md")),
+    ("plugins/distill-key/.claude-plugin/plugin.json",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/.claude-plugin/plugin.json")),
+    ("plugins/distill-key/.mcp.json",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/.mcp.json")),
+    ("plugins/distill-key/commands/inbox.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/commands/inbox.md")),
+    ("plugins/distill-key/commands/review.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/commands/review.md")),
+    ("plugins/distill-key/skills/org-knowledge/SKILL.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/skills/org-knowledge/SKILL.md")),
+    ("plugins/distill-key/README.md",
+     include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/README.md")),
 ];
 
 pub fn show(client: &Client, settings: &Settings, platform: Option<&str>) -> Result<(), String> {
@@ -114,16 +127,19 @@ pub fn stage_marketplace() -> Result<PathBuf, String> {
     let hooks = json!({ "hooks": { "SessionEnd": [{ "hooks": [{
         "type": "command", "command": exe()?, "args": ["hook", "session-end"], "timeout": 20
     }]}]}});
-    let hooks_path = root.join("plugins/distill/hooks/hooks.json");
-    fs::create_dir_all(hooks_path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
-    fs::write(&hooks_path, serde_json::to_string_pretty(&hooks).unwrap_or_default())
-        .map_err(|e| e.to_string())?;
+    for variant in ["distill", "distill-key"] {
+        let hooks_path = root.join(format!("plugins/{variant}/hooks/hooks.json"));
+        fs::create_dir_all(hooks_path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+        fs::write(&hooks_path, serde_json::to_string_pretty(&hooks).unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+    }
     Ok(root)
 }
 
-pub fn install_claude_code(s: &Settings, send_sessions: bool, trace_dirs: &str)
+/// Install the Claude Code plugin: `distill` (sign in; Claude Code runs the OAuth sign-in
+/// when you connect) or, with a key, `distill-key`. The other variant is removed.
+pub fn install_claude_code(s: &Settings, with_key: bool, send_sessions: bool, trace_dirs: &str)
                            -> Result<Vec<String>, String> {
-    let key = s.key.as_deref().ok_or("--install needs a key: --key dk_... or `distill-agent login`")?;
     let mut done = Vec::new();
     let market = stage_marketplace()?;
     let market_s = market.to_string_lossy().into_owned();
@@ -134,21 +150,32 @@ pub fn install_claude_code(s: &Settings, send_sessions: bool, trace_dirs: &str)
         run(&["claude", "plugin", "marketplace", "add", &market_s], None)?;
         done.push(format!("added the distill marketplace ({market_s})"));
     }
+    let plugin = if with_key { "distill-key" } else { "distill" };
     // Claude Code caches a plugin per version, so a reinstall is what picks up new files
     // (for example the hook's path); the settings are saved again right after.
-    let reinstall = run(&["claude", "plugin", "list"], None)?.contains("distill@distill");
-    if reinstall {
-        run(&["claude", "plugin", "uninstall", "distill@distill"], None)?;
+    let installed = run(&["claude", "plugin", "list"], None)?;
+    for variant in ["distill", "distill-key"] {
+        if installed.contains(&format!("{variant}@distill")) {
+            run(&["claude", "plugin", "uninstall", &format!("{variant}@distill")], None)?;
+        }
     }
-    run(&["claude", "plugin", "install", "distill@distill"], None)?;
-    done.push(if reinstall { "reinstalled the distill plugin" } else { "installed the distill plugin" }
-        .to_string());
-    let values = json!({ "url": s.url, "key": key,
-                         "send_sessions": if send_sessions { "true" } else { "false" },
-                         "trace_dirs": trace_dirs });
-    run(&["claude", "plugin", "configure", "distill@distill", "--values-stdin"],
+    run(&["claude", "plugin", "install", &format!("{plugin}@distill")], None)?;
+    done.push(format!("installed the {plugin} plugin"));
+    let mut values = json!({ "url": s.url,
+                             "send_sessions": if send_sessions { "true" } else { "false" },
+                             "trace_dirs": trace_dirs });
+    if with_key {
+        values["key"] = json!(s.key.as_deref().ok_or("no key to save")?);
+    }
+    run(&["claude", "plugin", "configure", &format!("{plugin}@distill"), "--values-stdin"],
         Some(&values.to_string()))?;
-    done.push("saved the factory URL and key in the plugin's settings".into());
+    done.push(format!("saved the factory URL{} in its settings", if with_key { " and key" } else { "" }));
+    if !with_key {
+        done.push("in Claude Code, run /mcp and choose distill to sign in".into());
+        if s.sign_in.is_none() && send_sessions {
+            done.push("to send finished sessions to the curator, also run `distill-agent login` once".into());
+        }
+    }
     Ok(done)
 }
 
@@ -224,7 +251,9 @@ pub fn claude_desktop_config() -> PathBuf {
 /// Add (or replace) this program as Claude Desktop's `distill` server, keeping the rest of
 /// the file and a backup.
 pub fn install_claude_desktop(s: &Settings, path: &Path) -> Result<Vec<String>, String> {
-    let key = s.key.as_deref().ok_or("--install needs a key: --key dk_... or `distill-agent login`")?;
+    if s.key.is_none() && s.sign_in.is_none() {
+        return Err("sign in first (`distill-agent login --url ...`), or pass --key".into());
+    }
     let mut cfg: Value = if path.exists() {
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
         fs::copy(path, path.with_extension("json.bak")).map_err(|e| e.to_string())?;
@@ -236,8 +265,12 @@ pub fn install_claude_desktop(s: &Settings, path: &Path) -> Result<Vec<String>, 
     };
     let obj = cfg.as_object_mut().ok_or("the Claude Desktop config is not a JSON object")?;
     let servers = obj.entry("mcpServers").or_insert_with(|| Value::Object(Map::new()));
-    servers["distill"] = json!({ "command": exe()?, "args": ["mcp"],
-                                 "env": { "DISTILL_URL": s.url, "DISTILL_KEY": key } });
+    // With a sign-in, the bridge uses distill-agent's saved sign-in; no key in the config.
+    let mut env = json!({ "DISTILL_URL": s.url });
+    if let Some(key) = &s.key {
+        env["DISTILL_KEY"] = json!(key);
+    }
+    servers["distill"] = json!({ "command": exe()?, "args": ["mcp"], "env": env });
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -256,7 +289,8 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("claude_desktop_config.json");
         fs::write(&path, r#"{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}"#).unwrap();
-        let s = Settings { url: "https://kb.acme.io".into(), key: Some("dk_x".into()), key_from: "--key" };
+        let s = Settings { url: "https://kb.acme.io".into(), key: Some("dk_x".into()), key_from: "--key",
+                           sign_in: None };
         install_claude_desktop(&s, &path).unwrap();
         let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["theme"], "dark");
@@ -287,10 +321,14 @@ mod tests {
                 serde_json::from_str::<Value>(body).unwrap_or_else(|e| panic!("{rel}: {e}"));
             }
         }
-        let manifest_text = PLUGIN_FILES.iter().find(|(p, _)| p.ends_with("plugin.json")).unwrap().1;
-        let manifest: Value = serde_json::from_str(manifest_text).unwrap();
+        let find = |path: &str| PLUGIN_FILES.iter().find(|(p, _)| *p == path).unwrap().1;
+        let signin: Value = serde_json::from_str(find("plugins/distill/.claude-plugin/plugin.json")).unwrap();
+        assert!(signin["userConfig"].get("key").is_none(), "the sign-in plugin asks for no key");
+        let mcp: Value = serde_json::from_str(find("plugins/distill/.mcp.json")).unwrap();
+        assert!(mcp["mcpServers"]["distill"].get("headers").is_none());
+        let manifest: Value = serde_json::from_str(find("plugins/distill-key/.claude-plugin/plugin.json")).unwrap();
         assert!(PLUGIN_FILES.iter().any(|(p, _)| p.ends_with("commands/review.md")));
-        assert_eq!(manifest["name"], "distill");
+        assert_eq!(manifest["name"], "distill-key");
         assert!(manifest["userConfig"]["key"]["sensitive"].as_bool().unwrap());
     }
 }

@@ -17,6 +17,7 @@ mod connect;
 mod console;
 mod hook;
 mod mcp;
+mod signin;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -59,8 +60,13 @@ enum Cmd {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Check the URL and key with the factory and remember them on this machine.
-    Login,
+    /// Sign in to the factory (opens your browser; no key needed) -- or, with --key, check
+    /// and remember a key instead.
+    Login {
+        /// Print the sign-in link instead of opening a browser (SSH, headless).
+        #[arg(long)]
+        no_browser: bool,
+    },
     /// Forget the saved URL and key.
     Logout,
     /// Show which factory and key this machine uses, and who the factory says you are.
@@ -142,10 +148,16 @@ fn main() -> ExitCode {
         Cmd::Reject { change, note } => console::decide(&client, &st, false, &change, note.as_deref()),
         Cmd::Mcp => return ExitCode::from(mcp::serve(&client) as u8),
         Cmd::Hook(HookCmd::SessionEnd) => return ExitCode::from(hook::session_end(&client) as u8),
-        Cmd::Login => (|| {
-            let key = settings.key.as_deref().ok_or("give --key (and --url)")?;
-            let me = client.get_json("/api/me", &[])?;
-            let path = config::save(&settings.url, key)?;
+        Cmd::Login { no_browser } => (|| {
+            let path = if let Some(key) = cli.key.as_deref() {
+                client.get_json("/api/me", &[])?;
+                config::save_key(&settings.url, key)?
+            } else {
+                let s = signin::login(&settings.url, !no_browser)?;
+                config::save_sign_in(&settings.url, &s)?
+            };
+            let fresh = config::resolve(Some(settings.url.clone()), cli.key.clone());
+            let me = api::Client::new(&fresh).get_json("/api/me", &[])?;
             println!("Logged in to {} ({}) as {}, reading: {}", settings.url,
                      me["org"].as_str().unwrap_or("?"), me["name"].as_str().unwrap_or("?"),
                      me["groups"].as_array().map(|g| g.iter().filter_map(Value::as_str)
@@ -159,8 +171,9 @@ fn main() -> ExitCode {
         }
         Cmd::Status => {
             println!("factory: {}\nkey:     {}", settings.url,
-                     if settings.key.is_some() { format!("set (from {})", settings.key_from) }
-                     else { "none".into() });
+                     if settings.key.is_some() || settings.sign_in.is_some() {
+                         format!("set (from {})", settings.key_from)
+                     } else { "none -- run `distill-agent login`".into() });
             client.get_json("/api/me", &[]).map(|me| {
                 println!("you are: {} in {}, reading {}", me["name"].as_str().unwrap_or("?"),
                          me["org"].as_str().unwrap_or("?"), me["groups"]);
@@ -190,7 +203,7 @@ fn main() -> ExitCode {
         Cmd::Connect { platform, install, no_sessions, trace_dirs } => {
             if install {
                 let done = match platform.as_deref() {
-                    Some("claude-code") => connect::install_claude_code(&settings, !no_sessions, &trace_dirs),
+                    Some("claude-code") => connect::install_claude_code(&settings, cli.key.is_some() || settings.key.is_some(), !no_sessions, &trace_dirs),
                     Some("claude-desktop") => {
                         connect::install_claude_desktop(&settings, &connect::claude_desktop_config())
                     }

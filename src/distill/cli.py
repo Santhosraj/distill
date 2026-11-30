@@ -88,7 +88,7 @@ def init(
     cfg_path = directory / CONFIG_FILENAME
     if cfg_path.exists():
         raise DistillError(f"{cfg_path} already exists")
-    cfg_path.write_text(DEFAULT_CONFIG_YAML.format(org=org), encoding="utf-8")
+    cfg_path.write_text(DEFAULT_CONFIG_YAML.replace("{org}", org), encoding="utf-8")
     (directory / "docs").mkdir(exist_ok=True)
     console.print(f"Created [bold]{cfg_path}[/]. Put documents in {directory / 'docs'}, then "
                   "run [bold]distill ingest[/] and [bold]distill sleep[/].")
@@ -819,7 +819,11 @@ def connect(
             rec, key = app.keys.add(issue, groups.split(","), by=_who(), by_groups=[ADMIN])
             console.print(f"issued key [bold]{rec.name}[/] (reads: {', '.join(rec.groups)})")
     exe = shutil.which("distill") or "distill"
-    all_guides = guides(url, key, distill_cmd=exe)
+    try:
+        signs_in = load_config(_state["config"]).auth.enabled and not key
+    except DistillError:
+        signs_in = False
+    all_guides = guides(url, key, distill_cmd=exe, sign_in=signs_in)
     if platform is None:
         t = Table("platform", "how", "what you get")
         for item in all_guides.values():
@@ -833,13 +837,13 @@ def connect(
     if g is None:
         raise DistillError(f"unknown platform {platform!r}; one of {', '.join(all_guides)}")
     if install:
-        if not key:
+        if not key and platform != "claude-code":
             raise DistillError("--install needs a key: --key dk_... or --issue <name>")
         if platform == "claude-code":
             done = install_claude_code(url, key, send_sessions=not no_sessions,
                                        trace_dirs=trace_dirs)
         elif platform == "claude-desktop":
-            done = install_claude_desktop(url, key, exe)
+            done = install_claude_desktop(url, key or "", exe)
         else:
             raise DistillError(f"--install supports claude-code and claude-desktop; for "
                                f"{platform}, paste the snippet below")

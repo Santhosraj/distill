@@ -207,8 +207,10 @@ class _McpDoor:
     """Routes ``/mcp`` to the MCP app, turning away callers without a valid key first."""
 
     def __init__(self, app: ASGIApp, mcp_app: ASGIApp,
-                 identify: Callable[[Mapping[str, str]], Caller]) -> None:
+                 identify: Callable[[Mapping[str, str]], Caller],
+                 challenge: str = "Bearer") -> None:
         self.app, self.mcp_app, self.identify = app, mcp_app, identify
+        self.challenge = challenge.encode()
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = scope.get("path", "")
@@ -223,7 +225,7 @@ class _McpDoor:
             body = json.dumps({"detail": e.detail}).encode()
             await send({"type": "http.response.start", "status": e.status_code,
                         "headers": [(b"content-type", b"application/json"),
-                                    (b"www-authenticate", b"Bearer")]})
+                                    (b"www-authenticate", self.challenge)]})
             await send({"type": "http.response.body", "body": body})
             return
         from .mcp_server import REQUEST_HEADERS
@@ -243,10 +245,38 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     reviewer_group = cfg.review.reviewer_group
     jobs = _Jobs()
 
+    oauth = None
+    issuer = ""
+    if cfg.auth.enabled:
+        from ..auth.server import DistillOAuthProvider
+
+        loopback = cfg.serve.host in ("127.0.0.1", "localhost", "::1")
+        issuer = (cfg.auto.public_url or (f"http://127.0.0.1:{cfg.serve.port}" if loopback
+                                          else "")).rstrip("/")
+        if not issuer:
+            raise DistillError("sign-in needs auto.public_url: the address people and agent "
+                               "platforms reach this factory at (https://...)")
+        oauth = DistillOAuthProvider(app, issuer)
+
+    def from_token(token: str) -> Caller | None:
+        if oauth is None:
+            return None
+        d = oauth.lookup(token)
+        if d is None:
+            return None
+        return Caller(str(d["subject"]), list(d["groups"]), bool(d["reviewer"]))
+
     def identify(headers: Mapping[str, str]) -> Caller:
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
+            signed_in = from_token(token)
+            if signed_in is not None:
+                return signed_in
+            if token.startswith("dat_"):
+                raise HTTPException(401, "sign-in expired; sign in again")
+            if oauth is not None and not cfg.auth.keys:
+                raise HTTPException(401, "this factory uses sign-in, not keys")
             for k in cfg.serve.api_keys:
                 secret = os.environ.get(k.key_env, "")
                 if secret and hmac.compare_digest(secret.encode(), token.encode()):
@@ -267,6 +297,16 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         raise HTTPException(401, "missing API key (Authorization: Bearer ...)")
 
     def caller(request: Request) -> Caller:
+        # People in the web app: a sign-in cookie (only when no bearer credential is sent).
+        session = request.cookies.get("distill_session")
+        if session and "authorization" not in request.headers:
+            signed_in = from_token(session)
+            if signed_in is not None:
+                # Cookies ride along on cross-site requests; changes need our own header.
+                if request.method not in ("GET", "HEAD", "OPTIONS") and \
+                        request.headers.get("x-distill") != "1":
+                    raise HTTPException(403, "missing X-Distill header")
+                return signed_in
         return identify(request.headers)
 
     def _actor(c: Caller) -> operator.Actor:
@@ -308,8 +348,33 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     api = FastAPI(title="distill", version="0.1.0", lifespan=lifespan,
                   description="Curated organizational knowledge for agents and people. "
                               "Agents: the MCP endpoint at /mcp offers the same reads as tools.")
+    if oauth is not None:
+        from mcp.server.auth.routes import (
+            build_resource_metadata_url,
+            create_auth_routes,
+            create_protected_resource_routes,
+        )
+        from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOptions
+        from pydantic import AnyHttpUrl
+
+        from ..auth.routes import router as auth_router
+        from ..auth.server import SCOPE
+
+        api.router.routes.extend(create_auth_routes(
+            oauth, AnyHttpUrl(issuer),
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]),
+            revocation_options=RevocationOptions(enabled=True)))
+        api.router.routes.extend(create_protected_resource_routes(
+            AnyHttpUrl(f"{issuer}/mcp"), [AnyHttpUrl(issuer)], scopes_supported=[SCOPE],
+            resource_name=f"{cfg.org} knowledge"))
+        api.include_router(auth_router(oauth, cfg.org))
+        challenge = (f'Bearer resource_metadata="'
+                     f'{build_resource_metadata_url(AnyHttpUrl(f"{issuer}/mcp"))}"')
+    else:
+        challenge = "Bearer"
     if mcp_app is not None:
-        api.add_middleware(_McpDoor, mcp_app=mcp_app, identify=identify)
+        api.add_middleware(_McpDoor, mcp_app=mcp_app, identify=identify, challenge=challenge)
 
     def reviewer(c: Caller = Depends(caller)) -> Caller:
         if not c.reviewer:
@@ -416,7 +481,8 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
 
         base = cfg.auto.public_url or str(request.base_url).rstrip("/")
         return {"url": base, "placeholder": KEY_PLACEHOLDER,
-                "guides": [g.as_dict() for g in guides(base).values()]}
+                "sign_in": cfg.auth.enabled,
+                "guides": [g.as_dict() for g in guides(base, sign_in=cfg.auth.enabled).values()]}
 
     @api.delete("/api/keys/{name}")
     def revoke_key(name: str, c: Caller = Depends(reviewer)) -> dict[str, Any]:

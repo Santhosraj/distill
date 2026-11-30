@@ -187,10 +187,22 @@ Agents are the main readers. **[INTEGRATIONS.md](INTEGRATIONS.md)** is the guide
 connecting their own Claude Code, Claude Desktop, claude.ai, Cursor, VS Code, agent
 frameworks or anything that speaks HTTP. In short:
 
+People don't handle keys: they sign in with their company or personal account (Google,
+Microsoft, GitHub, any OIDC provider), and the platform keeps the token. Who may sign in, and
+what each person reads, comes from rules in `distill.yaml` (`auth:`). Organizations allow
+their domain; an individual lists themselves as owner.
+
 ```sh
-distill keys add priya-laptop --groups everyone,engineering     # or the web app's Connect page
-distill-agent connect claude-code --install --url https://distill.acme.internal --key dk_...
+distill-agent connect claude-code --install --url https://distill.acme.internal
+# then in Claude Code: /mcp -> distill -> sign in.  Codex, claude.ai, Cursor, VS Code: same URL.
 ```
+
+Reviewers run the factory from the same session: `/distill:inbox`, `/distill:review`, or
+just ask ("what needs my decision?", "approve #2"). The client asks before any change.
+In a terminal, `distill-agent` opens a console with the same operations (slash commands, or
+plain words to the factory's own operator agent; every change waits for your `y`).
+
+Keys remain for scripts and headless agents (`distill keys add <name>`).
 
 `distill-agent` ([agent/](agent/)) is a ~2 MB Rust program for people's machines. It
 installs the Claude Code plugin (tools, the summary at session start, a skill, and finished

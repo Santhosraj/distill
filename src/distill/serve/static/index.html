@@ -265,13 +265,24 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
+let AUTH = null;   // how this factory signs people in: {sign_in: [...], login, keys}
+async function authInfo() {
+  if (AUTH === null) AUTH = await fetch("/api/auth").then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return AUTH;
+}
 async function api(path, opts = {}, text = false) {
-  const headers = {"Content-Type": "application/json"};
+  // X-Distill marks requests from this page; with a sign-in cookie, changes require it.
+  const headers = {"Content-Type": "application/json", "X-Distill": "1"};
   const tok = store.get("distill-token");
   if (tok) headers.Authorization = "Bearer " + tok;
-  const r = await fetch(path, {...opts, headers});
+  const r = await fetch(path, {...opts, headers, credentials: "same-origin"});
   if (r.status === 401) {
-    const t = prompt("API key for distill:");
+    const a = await authInfo();
+    if (a.login && !tok) {   // sign in with the organization's account; no keys
+      location.href = `${a.login}?next=${encodeURIComponent("/" + location.hash)}`;
+      return new Promise(() => {});
+    }
+    const t = prompt(tok ? "That key was refused. API key for distill:" : "API key for distill:");
     if (t) { store.set("distill-token", t); return api(path, opts, text); }
   }
   if (text && r.ok) return r.text();
@@ -834,6 +845,13 @@ window.addEventListener("hashchange", route);
     $("#org").textContent = ME.org;
     document.title = `${ME.org} · distill`;
     $("#me").textContent = `${ME.name}${ME.reviewer ? " · reviewer" : ""}`;
+    const a = await authInfo();
+    if (a.login && ME.name !== "local") {
+      const out = document.createElement("form");
+      out.method = "post"; out.action = "/auth/logout"; out.style.display = "inline";
+      out.innerHTML = `<button class="iconbtn" title="Sign out">sign out</button>`;
+      $("#me").after(out);
+    }
   } catch (e) { $("#main").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   counts(); topicsRail(); route();
 })();

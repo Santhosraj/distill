@@ -1,0 +1,42 @@
+{
+  "name": "distill-key",
+  "version": "0.3.0",
+  "description": "distill for Claude Code with an API key instead of sign-in (for factories that do not use sign-in, or headless use). Same tools, summary, skill and session hand-off as the distill plugin.",
+  "author": {
+    "name": "distill"
+  },
+  "keywords": [
+    "knowledge",
+    "memory",
+    "mcp",
+    "organization"
+  ],
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Knowledge factory URL",
+      "description": "Where your organization's distill server runs, e.g. https://distill.acme.internal",
+      "default": "http://127.0.0.1:8780",
+      "required": true
+    },
+    "key": {
+      "type": "string",
+      "title": "API key",
+      "description": "Your key for the factory (from its Connect page, or `distill keys add`). It decides what you can read.",
+      "sensitive": true,
+      "required": true
+    },
+    "send_sessions": {
+      "type": "boolean",
+      "title": "Send finished sessions to the curator",
+      "description": "Lets the curator learn from corrections you make in conversation. Nothing it learns is published until a reviewer approves it.",
+      "default": true
+    },
+    "trace_dirs": {
+      "type": "string",
+      "title": "Only send sessions started in these folders",
+      "description": "Optional. Folders separated by ';' (Windows) or ':' (macOS/Linux). Empty: all sessions.",
+      "default": ""
+    }
+  }
+}

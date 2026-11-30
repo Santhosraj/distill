@@ -270,6 +270,66 @@ class TracesConfig(BaseModel):
     max_chars: int = 60_000
 
 
+class SignInProvider(BaseModel):
+    """An identity provider people sign in with. distill is the OAuth server agents' platforms
+    (Claude Code, claude.ai, Codex ...) talk to; it sends the person to this provider to prove
+    who they are. Register the redirect URI ``<public_url>/auth/callback`` with the provider."""
+
+    type: Literal["google", "microsoft", "github", "oidc", "local"]
+    name: str | None = None
+    """Label on the sign-in page (default: the type)."""
+    client_id: str = ""
+    client_secret_env: str | None = None
+    """Name of the environment variable holding the client secret (never the secret)."""
+    tenant: str = "organizations"
+    """Microsoft only: your tenant id, or organizations / common / consumers."""
+    issuer: str | None = None
+    """Generic OIDC only: the issuer URL (its /.well-known/openid-configuration is read)."""
+
+    @property
+    def label(self) -> str:
+        return self.name or {"google": "Google", "microsoft": "Microsoft", "github": "GitHub",
+                             "local": "this computer"}.get(self.type, self.type)
+
+
+class GroupRule(BaseModel):
+    """Who gets which groups: matched by email or by verified company domain."""
+
+    emails: list[str] = Field(default_factory=list)
+    domains: list[str] = Field(default_factory=list)
+    groups: list[str]
+
+
+class AuthConfig(BaseModel):
+    """Sign-in instead of keys. With ``sign_in`` set, people connect Claude Code, claude.ai,
+    Codex or any MCP client by signing in; the platform keeps and refreshes the token.
+
+    Organizations allow their company domain and map people to groups with ``groups``;
+    an individual lists themselves in ``owners``. Nobody is let in by default."""
+
+    sign_in: list[SignInProvider] = Field(default_factory=list)
+    allow_domains: list[str] = Field(default_factory=list)
+    """Anyone with a verified account in these domains may sign in (Google Workspace and
+    Microsoft accounts must belong to the organization itself, not just use its address)."""
+    allow_emails: list[str] = Field(default_factory=list)
+    owners: list[str] = Field(default_factory=list)
+    """People who run this factory: they may sign in and get reviewer and admin rights."""
+    microsoft_tenants: list[str] = Field(default_factory=list)
+    """Microsoft: only accept accounts from these tenant ids (recommended with 'common')."""
+    groups: list[GroupRule] = Field(default_factory=list)
+    default_groups: list[str] = Field(default_factory=lambda: [EVERYONE])
+    """Groups every signed-in person gets."""
+    access_token_minutes: int = Field(default=60, gt=0)
+    refresh_token_days: int = Field(default=30, gt=0)
+    web_session_hours: int = Field(default=12, gt=0)
+    keys: bool = True
+    """Keep accepting API keys alongside sign-in (for scripts and headless agents)."""
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.sign_in)
+
+
 class AutoConfig(BaseModel):
     """The factory running itself: ``distill serve`` ingests and sleeps on its own, so nobody
     runs commands. People only decide what the review gate holds for them."""
@@ -322,6 +382,7 @@ class DistillConfig(BaseModel):
     auto: AutoConfig = Field(default_factory=AutoConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
 
     def resolve(self, p: Path) -> Path:
         return p if p.is_absolute() else (self.root / p).resolve()
@@ -431,6 +492,15 @@ serve:
   # api_keys:
   #   - {name: coding-agent, key_env: KEY_CODING, groups: [everyone]}
   #   - {name: exec-assistant, key_env: KEY_EXEC, groups: [everyone, leadership]}
+
+# Sign-in instead of keys: people connect Claude Code, claude.ai, Codex ... with their account.
+# auth:
+#   sign_in:
+#     - {type: google, client_id: "...", client_secret_env: GOOGLE_SECRET}
+#   allow_domains: [example.com]          # an organization: its company accounts
+#   owners: [you@example.com]             # you run it: reviewer + admin
+#   groups:
+#     - {emails: [reviewer@example.com], groups: [reviewers]}
 
 # The factory runs itself while `distill serve` is up: nobody needs to run ingest or sleep.
 auto:

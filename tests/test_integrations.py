@@ -267,6 +267,15 @@ def test_plugin_manifests_are_well_formed() -> None:
     assert json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"] == "distill"
     mcp = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["distill"]
     assert mcp["type"] == "http" and mcp["url"].endswith("/mcp")
+    assert "headers" not in mcp, "the default plugin signs in: no key"
+    keyed_plugin = base / "plugins/distill-key"
+    kmcp = json.loads((keyed_plugin / ".mcp.json").read_text())["mcpServers"]["distill"]
+    assert "Bearer ${user_config.key}" in kmcp["headers"]["Authorization"]
+    assert {p["name"] for p in market["plugins"]} == {"distill", "distill-key"}
+    # Everything but the manifest and connection is the same in both variants.
+    for rel in ["skills/org-knowledge/SKILL.md", "commands/inbox.md", "commands/review.md",
+                "hooks/hooks.json", "hooks/send_trace.py", "README.md"]:
+        assert (plugin / rel).read_text() == (keyed_plugin / rel).read_text(), rel
     hooks = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
     assert hooks["SessionEnd"][0]["hooks"][0]["timeout"] >= 5
     assert (plugin / "skills/org-knowledge/SKILL.md").read_text().startswith("---\nname:")
@@ -505,3 +514,31 @@ def test_operator_agent_stops_looping_and_answers(reviewer_app: App, llm: Script
     body = r.json()
     assert body["reply"] == "Change #2 came from an agent session."
     assert [s["tool"] for s in body["steps"]] == ["list_pending"], "looked up once, not five times"
+
+
+def test_init_writes_a_working_config(tmp_path: Path) -> None:
+    """`distill init` must work: the template holds YAML examples with braces."""
+    import structlog
+    from typer.testing import CliRunner
+
+    from distill.cli import cli
+    from distill.config import load_config
+
+    try:
+        r = CliRunner().invoke(cli, ["init", str(tmp_path / "f"), "--org", "Test Co"])
+    finally:
+        # The CLI points logging at the runner's (now closed) stderr; restore it for the
+        # tests that follow.
+        structlog.reset_defaults()
+    assert r.exit_code == 0, r.output
+    cfg = load_config(tmp_path / "f" / "distill.yaml")
+    assert cfg.org == "Test Co" and cfg.auto.enabled and not cfg.auth.enabled
+
+
+def test_sign_in_guides_never_mention_a_key() -> None:
+    from distill.connect import KEY_PLACEHOLDER, guides
+
+    g = guides("https://kb.acme.io", sign_in=True)
+    for name in ("claude-code", "claude-ai", "codex", "cursor", "vscode", "mcp"):
+        text = g[name].snippet + " ".join(g[name].steps)
+        assert KEY_PLACEHOLDER not in text and "Bearer" not in text and "--key" not in text, name

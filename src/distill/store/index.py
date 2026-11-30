@@ -133,6 +133,11 @@ CREATE TABLE IF NOT EXISTS hits(
   unit_id TEXT NOT NULL, how TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS hits_unit ON hits(unit_id, ts);
+
+CREATE TABLE IF NOT EXISTS oauth(
+  kind TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL, expires REAL,
+  PRIMARY KEY(kind, key)
+);
 """
 
 # How much each kind of use says a unit is in demand.
@@ -635,6 +640,40 @@ class Index:
                        "WHERE ts >= ? ORDER BY ts DESC LIMIT ?",
                        ((since.isoformat() if since else ""), limit))
         return [{**dict(r), "units": json.loads(r["units"] or "[]")} for r in rows]
+
+    # -- sign-in: OAuth clients, pending sign-ins, codes and tokens (secrets hashed) ---------
+
+    def oauth_put(self, kind: str, key: str, data: dict[str, Any],
+                  expires: float | None = None) -> None:
+        self._x("INSERT OR REPLACE INTO oauth(kind,key,data,expires) VALUES(?,?,?,?)",
+                (kind, key, json.dumps(data, default=str), expires))
+
+    def oauth_get(self, kind: str, key: str, now: float | None = None) -> dict[str, Any] | None:
+        rows = self._q("SELECT data, expires FROM oauth WHERE kind=? AND key=?", (kind, key))
+        if not rows:
+            return None
+        exp = rows[0]["expires"]
+        if exp is not None and now is not None and float(exp) < now:
+            return None
+        out: dict[str, Any] = json.loads(rows[0]["data"])
+        return out
+
+    def oauth_delete(self, kind: str, key: str) -> None:
+        self._x("DELETE FROM oauth WHERE kind=? AND key=?", (kind, key))
+
+    def oauth_delete_where(self, kind: str, field: str, value: str) -> int:
+        if not field.isidentifier():
+            raise ValueError(f"bad field {field!r}")
+        cur = self._x("DELETE FROM oauth WHERE kind=? AND json_extract(data, ?)=?",
+                      (kind, f"$.{field}", value))
+        return int(cur.rowcount or 0)
+
+    def oauth_purge(self, now: float) -> None:
+        self._x("DELETE FROM oauth WHERE expires IS NOT NULL AND expires < ?", (now,))
+
+    def oauth_list(self, kind: str) -> list[dict[str, Any]]:
+        return [json.loads(r["data"]) for r in self._q("SELECT data FROM oauth WHERE kind=?",
+                                                       (kind,))]
 
     # -- demand: what agents and people actually use ----------------------------------------
 

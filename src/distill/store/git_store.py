@@ -109,12 +109,11 @@ class GitStore:
         if not self.versioned:
             return []
         rel = self.path_for(unit).relative_to(self.root).as_posix()
-        out = self._run("log", f"-{limit}", "--pretty=format:%h%x09%ad%x09%s",
-                        "--date=short", "--", rel)
+        out = self._run("log", f"-{limit}", "--pretty=format:%h%x09%aI%x09%s", "--", rel)
         rows = []
         for line in out.splitlines():
-            sha, date, subject = [*line.split("\t", 2), "", ""][:3]
-            rows.append({"commit": sha, "date": date, "message": subject})
+            sha, when, subject = [*line.split("\t", 2), "", ""][:3]
+            rows.append({"commit": sha, "date": when[:10], "at": when, "message": subject})
         return rows
 
     def _run(self, *args: str) -> str:

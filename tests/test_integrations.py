@@ -558,3 +558,39 @@ def test_init_takes_the_model_you_choose(tmp_path: Path) -> None:
     assert r.exit_code == 0, r.output
     cfg = load_config(tmp_path / "f" / "distill.yaml")
     assert cfg.llm.models["strong"].model == "phi4-mini"
+
+
+def test_graph_trace_and_sessions_views(keyed: App, llm: ScriptedLLM) -> None:
+    h_pub = {"Authorization": "Bearer coder-key"}
+    h_lead = {"Authorization": "Bearer exec-key"}
+    with TestClient(create_app(keyed), base_url="http://127.0.0.1:8780") as c:
+        g = c.get("/api/graph", headers=h_pub).json()
+        labels = {n["label"] for n in g["nodes"]}
+        assert "Deploying the billing service" in labels and "Globex acquisition talks" not in labels
+        assert g["counts"]["unit"] > 3 and g["counts"]["topic"] >= 1
+        ids = {n["id"] for n in g["nodes"]}
+        assert all(e["source"] in ids and e["target"] in ids for e in g["edges"])
+        assert {"about", "cites"} <= {e["kind"] for e in g["edges"]}
+        lead = c.get("/api/graph", headers=h_lead).json()
+        assert "Globex acquisition talks" in {n["label"] for n in lead["nodes"]}
+
+        unit = next(n for n in g["nodes"] if n["label"] == "Deploying the billing service")
+        answer(keyed, "How do I deploy billing?", ["everyone"], reporter="claude-code",
+               use_briefs=False)
+        t = c.get(f"/api/units/{unit['id']}/trace", headers=h_pub).json()
+        stages = [e["stage"] for e in t["events"]]
+        assert stages[0] == "read" and "proposed" in stages and "used" in stages
+        assert any(u["by"] == "claude-code" for u in t["usage"])
+        secret = next(n for n in lead["nodes"] if n["label"] == "Globex acquisition talks")
+        assert c.get(f"/api/units/{secret['id']}/trace", headers=h_pub).status_code == 404
+
+        llm.extract_rules[CORRECTION] = [{
+            "kind": "fact", "title": "Billing deploy approvals",
+            "body": "Billing service deploys need two approvals in #platform.",
+            "quote": CORRECTION, "topics": ["deploys"], "confidence": 0.9}]
+        Distill(key="coder-key", http=c).send_trace("sess-9", JSONL)
+        run_sleep(keyed)
+        sessions = c.get("/api/sessions", headers=h_pub).json()
+        s = next(x for x in sessions if x["session"] == "sess-9")
+        assert s["agent"] == "claude-code" and s["status"] == "read"
+        assert s["learned"] and s["learned"][0]["title"] == "Billing deploy approvals"

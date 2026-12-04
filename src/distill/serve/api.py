@@ -57,7 +57,7 @@ from ..store.search import search_chunks, search_units
 from ..wake.acl import visible
 from ..wake.ingest import IngestStats, ingest_document
 from ..wake.traces import trace_document
-from . import catalog, operator
+from . import catalog, operator, views
 from .answer import answer
 from .context import build_context
 
@@ -644,6 +644,26 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     def catalog_page(kind: str | None = None, offset: int = 0, limit: int = 50,
                      c: Caller = Depends(caller)) -> dict[str, Any]:
         return catalog.page(app, c.groups, kind, offset, limit)
+
+    # -- views for people: the knowledge graph, a unit's trace, agent sessions ------------
+
+    @api.get("/api/graph")
+    def knowledge_graph(c: Caller = Depends(caller)) -> dict[str, Any]:
+        """Units, topics, sources and people as a graph, limited to what the caller reads."""
+        return views.graph(app, c.groups)
+
+    @api.get("/api/units/{unit_id}/trace")
+    def unit_trace(unit_id: str, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """How a unit came to be and how it is used, as one timeline."""
+        t = views.unit_trace(app, unit_id, c.groups)
+        if t is None:
+            raise HTTPException(404, "no such unit")
+        return t
+
+    @api.get("/api/sessions")
+    def agent_sessions(c: Caller = Depends(caller)) -> list[dict[str, Any]]:
+        """Agent sessions handed to the curator, and what each one led to."""
+        return views.sessions(app, c.groups)
 
     @api.get("/api/experts")
     def experts(q: str, k: int = 5, c: Caller = Depends(caller)) -> list[dict[str, Any]]:

@@ -24,10 +24,14 @@ fn describe(e: ureq::Error) -> String {
             let body = resp.into_string().unwrap_or_default();
             let detail = serde_json::from_str::<Value>(&body)
                 .ok()
-                .and_then(|v| v.get("detail").map(|d| d.as_str().map(str::to_string).unwrap_or(d.to_string())))
+                .and_then(|v| {
+                    v.get("detail").map(|d| d.as_str().map(str::to_string).unwrap_or(d.to_string()))
+                })
                 .unwrap_or(body);
             match code {
-                401 => format!("not signed in or not allowed (401): {detail} -- run `distill-agent login`"),
+                401 => format!(
+                    "not signed in or not allowed (401): {detail} -- run `distill-agent login`"
+                ),
                 _ => format!("the factory answered {code}: {detail}"),
             }
         }
@@ -42,7 +46,12 @@ impl Client {
             .timeout(Duration::from_secs(300))
             .user_agent(concat!("distill-agent/", env!("CARGO_PKG_VERSION")))
             .build();
-        Client { base: s.url.clone(), key: s.key.clone(), sign_in: RefCell::new(s.sign_in.clone()), agent }
+        Client {
+            base: s.url.clone(),
+            key: s.key.clone(),
+            sign_in: RefCell::new(s.sign_in.clone()),
+            agent,
+        }
     }
 
     fn refresh(&self) -> Result<(), String> {
@@ -66,8 +75,13 @@ impl Client {
     }
 
     #[allow(clippy::result_large_err)] // ureq's error carries the response; fine here
-    fn send(&self, method: &str, path: &str, query: &[(&str, &str)], body: Body)
-            -> Result<ureq::Response, String> {
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Body,
+    ) -> Result<ureq::Response, String> {
         let attempt = |token: Option<String>| {
             let mut r = self.agent.request(method, &format!("{}{}", self.base, path));
             if let Some(t) = token {
@@ -83,7 +97,9 @@ impl Client {
         };
         match attempt(self.credential()) {
             // A sign-in token can be revoked or rotated elsewhere: refresh once and retry.
-            Err(ureq::Error::Status(401, _)) if self.key.is_none() && self.sign_in.borrow().is_some() => {
+            Err(ureq::Error::Status(401, _))
+                if self.key.is_none() && self.sign_in.borrow().is_some() =>
+            {
                 self.refresh()?;
                 attempt(self.credential()).map_err(describe)
             }

@@ -24,8 +24,11 @@ use serde_json::{json, Value};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "distill-agent", version,
-          about = "Connect agents and people to a distill knowledge factory.")]
+#[command(
+    name = "distill-agent",
+    version,
+    about = "Connect agents and people to a distill knowledge factory."
+)]
 struct Cli {
     /// The factory's URL (default: saved login, DISTILL_URL, or http://127.0.0.1:8780).
     #[arg(long, global = true)]
@@ -119,7 +122,11 @@ enum HookCmd {
 
 fn joined(words: &[String], what: &str) -> Result<String, String> {
     let s = words.join(" ");
-    if s.trim().is_empty() { Err(format!("give the {what}")) } else { Ok(s) }
+    if s.trim().is_empty() {
+        Err(format!("give the {what}"))
+    } else {
+        Ok(s)
+    }
 }
 
 fn print_answer(a: &Value) {
@@ -128,8 +135,12 @@ fn print_answer(a: &Value) {
     if !cites.is_empty() {
         println!();
         for c in cites {
-            println!("[{}] {}  {}", c["n"], c["title"].as_str().unwrap_or(""),
-                     c["id"].as_str().or(c["uri"].as_str()).unwrap_or(""));
+            println!(
+                "[{}] {}  {}",
+                c["n"],
+                c["title"].as_str().unwrap_or(""),
+                c["id"].as_str().or(c["uri"].as_str()).unwrap_or("")
+            );
         }
     }
 }

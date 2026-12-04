@@ -67,7 +67,8 @@ fn call_tool(client: &Client, params: &Value) -> Value {
                 Value::String(s) => s.clone(),
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             };
-            let mut out = json!({ "content": [{ "type": "text", "text": text }], "isError": is_error });
+            let mut out =
+                json!({ "content": [{ "type": "text", "text": text }], "isError": is_error });
             if !is_error && result.is_object() {
                 out["structuredContent"] = result;
             }

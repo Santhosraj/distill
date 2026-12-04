@@ -405,3 +405,8 @@ ruff check src tests && mypy src
 Layout: `wake/` (ingest, chunk, embed, scrub, ACL, injection), `connectors/`, `sleep/` (the
 seven stages), `serve/` (answer, REST + web, MCP, Slack), `store/` (SQLite index + FTS5 +
 vectors, git store), `eval/`, `train/`.
+
+The web app lives in `web/` (Next.js, Tailwind, shadcn/ui, Motion). `cd web && npm run export`
+builds it into `src/distill/serve/web`, which `distill serve` serves at `/`. The build is
+committed, so installing distill needs no Node. See [web/README.md](web/README.md) for running
+it on its own server or in development.

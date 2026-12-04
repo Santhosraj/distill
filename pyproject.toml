@@ -72,7 +72,7 @@ distill = "distill.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-distill = ["py.typed", "serve/static/**/*", "fixtures/acme/**/*", "integrations/**/*",
+distill = ["py.typed", "serve/static/**/*", "serve/web/**/*", "fixtures/acme/**/*", "integrations/**/*",
            "integrations/**/.claude-plugin/*", "integrations/**/.mcp.json"]
 
 [tool.ruff]

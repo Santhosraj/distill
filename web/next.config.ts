@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { NextConfig } from "next";
 
 /**
@@ -14,7 +17,26 @@ const mode =
 const factory = (process.env.DISTILL_URL ?? "http://127.0.0.1:8780").replace(/\/$/, "");
 const proxied = ["/api", "/auth", "/.well-known", "/mcp", "/docs", "/openapi.json"];
 
+/** The build id is a hash of the sources, so rebuilding unchanged code gives byte-identical
+ * files (the committed export only changes when the app does) and a changed app busts caches. */
+function sourceHash(): string {
+  const h = createHash("sha256");
+  // CRLF and LF checkouts of the same commit must hash the same.
+  const text = (f: string) => readFileSync(f, "utf8").replaceAll("\r\n", "\n");
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir).sort()) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else h.update(p.replaceAll("\\", "/")).update(text(p));
+    }
+  };
+  walk("src");
+  for (const f of ["package-lock.json", "next.config.ts"]) h.update(text(f));
+  return h.digest("hex").slice(0, 16);
+}
+
 const nextConfig: NextConfig = {
+  generateBuildId: async () => sourceHash(),
   ...(mode === "export"
     ? { output: "export", trailingSlash: true, images: { unoptimized: true } }
     : {}),

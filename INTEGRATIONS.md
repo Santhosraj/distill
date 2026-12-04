@@ -66,8 +66,10 @@ distill-agent connect                    # list platforms
 kept in `~/.distill/agent.json` and refreshed automatically. `--no-browser` prints the link
 instead (for SSH). `--key dk_...` logs in with a key instead.
 
-Build it with `cargo build --release` in `agent/` (Rust 1.80+), or take the binary for your OS
-from whoever runs the factory. The Python package has the same `connect` command
+Install it with one line (`curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/install.sh | sh`,
+or on Windows `irm https://github.com/Santhosraj/distill/releases/latest/download/install.ps1 | iex`),
+download it from [Releases](https://github.com/Santhosraj/distill/releases), or build it with
+`cargo build --release` in `agent/`. See [agent/README.md](agent/README.md#install). The Python package has the same `connect` command
 (`pip install "distill[mcp]"`, then `distill connect ...`) if you'd rather use that.
 
 ## 3. Connect your platform

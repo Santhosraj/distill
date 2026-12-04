@@ -90,8 +90,9 @@ def init(
         raise DistillError(f"{cfg_path} already exists")
     cfg_path.write_text(DEFAULT_CONFIG_YAML.replace("{org}", org), encoding="utf-8")
     (directory / "docs").mkdir(exist_ok=True)
-    console.print(f"Created [bold]{cfg_path}[/]. Put documents in {directory / 'docs'}, then "
-                  "run [bold]distill ingest[/] and [bold]distill sleep[/].")
+    console.print(f"Created [bold]{cfg_path}[/]. Put documents in {directory / 'docs'} (or "
+                  "point sources: at your folders), set auth: owners to yourself, then run "
+                  "[bold]distill serve[/] -- it reads and curates on its own.")
 
 
 @cli.command()

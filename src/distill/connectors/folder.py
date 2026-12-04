@@ -8,7 +8,9 @@ file cannot widen its own audience.
 
 from __future__ import annotations
 
+import fnmatch
 import html
+import os
 import re
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
@@ -27,7 +29,34 @@ log = structlog.get_logger(__name__)
 
 DEFAULT_INCLUDE = ["**/*.md", "**/*.markdown", "**/*.txt", "**/*.rst", "**/*.pdf",
                    "**/*.docx", "**/*.html", "**/*.htm"]
-_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
+_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "env", "site-packages",
+              "dist", "build", ".next", ".nuxt", ".cache", ".tox", ".mypy_cache",
+              ".pytest_cache", ".ruff_cache", ".idea", ".vscode", "target", ".gradle",
+              "bower_components", ".terraform", ".svn", ".hg"}
+"""Folders that hold dependencies, builds and caches, not an organization's writing. They are
+never walked into, which also keeps scanning a large project tree fast."""
+
+
+_SECRET_FILES = (".env", ".env.*", "*.env", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks",
+                 "id_rsa*", "id_ecdsa*", "id_ed25519*", "credentials", "credentials.*",
+                 "*credentials.json", "secrets.*", "*.secrets", ".npmrc", ".pypirc", ".netrc",
+                 ".htpasswd", "*service-account*.json", "*.kdbx")
+"""Files that hold secrets, never read whatever their extension (a `.env.txt` is still an
+environment file). Secret scrubbing is a second line of defence, not the first."""
+
+
+def is_secret_file(name: str) -> bool:
+    low = name.lower()
+    return any(fnmatch.fnmatch(low, pat) for pat in _SECRET_FILES)
+
+
+def _matches(rel: str, name: str, pattern: str) -> bool:
+    """Glob match on a /-separated relative path; a leading **/ also matches top-level files."""
+    if pattern.startswith("**/"):
+        rest = pattern[3:]
+        return (fnmatch.fnmatch(name, rest) or fnmatch.fnmatch(rel, rest)
+                or fnmatch.fnmatch(rel, pattern))
+    return fnmatch.fnmatch(rel, pattern)
 
 
 def _as_datetime(v: Any) -> datetime | None:
@@ -101,13 +130,29 @@ class FolderConnector:
         self.root: Path = source.path
 
     def _files(self) -> Iterator[Path]:
+        """One walk of the tree that never enters skipped or excluded folders."""
         patterns = self.source.include or DEFAULT_INCLUDE
-        seen: set[Path] = set()
-        for pattern in patterns:
-            for p in sorted(self.root.glob(pattern)):
-                if p.is_file() and p not in seen and not (_SKIP_DIRS & set(p.parts)):
-                    seen.add(p)
-                    yield p
+        exclude = [str(x).replace("\\", "/").strip("/") for x in
+                   self.source.options.get("exclude", [])]
+
+        def excluded(rel: str, name: str) -> bool:
+            return any(name == x or rel == x or rel.startswith(x + "/")
+                       or fnmatch.fnmatch(rel, x) for x in exclude)
+
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            base = Path(dirpath)
+            rel_dir = base.relative_to(self.root).as_posix()
+            rel_dir = "" if rel_dir == "." else rel_dir
+            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS
+                                 and not excluded(f"{rel_dir}/{d}".lstrip("/"), d))
+            for name in sorted(filenames):
+                rel = f"{rel_dir}/{name}".lstrip("/")
+                # ~$x.docx / .~lock.x# are an editor's lock files for open documents.
+                lock = name.startswith(("~$", ".~lock."))
+                if lock or excluded(rel, name) or is_secret_file(name):
+                    continue
+                if any(_matches(rel, name, pat) for pat in patterns):
+                    yield base / name
 
     def _document(self, path: Path) -> RawDocument | None:
         try:

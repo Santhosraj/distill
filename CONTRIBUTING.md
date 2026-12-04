@@ -59,7 +59,7 @@ cargo test
 cd web
 npm ci
 npm run lint
-npx tsc --noEmit
+npm run typecheck
 npm run export        # rebuilds src/distill/serve/web; commit the result with your change
 ```
 

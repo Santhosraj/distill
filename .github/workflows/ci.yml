@@ -74,7 +74,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: npx tsc --noEmit
+      # Generates the route types (LayoutProps ...) a fresh checkout lacks, then runs tsc.
+      - run: npm run typecheck
       - run: npm run build
       # The build id is a hash of the web sources, so the committed export must sit under the
       # same id. If not, someone changed web/ without running `npm run export`.

@@ -5,9 +5,10 @@ data_dir: distill-data
 llm:
   base_url: http://ollama:11434/v1     # the compose service; any OpenAI-compatible server works
   num_ctx: 8192
+  # The model that does the work -- any model the server has (`docker compose exec ollama
+  # ollama pull <model>`, then put its name here). distill has no default.
   models:
-    fast: qwen3:4b
-    strong: qwen3:4b                   # e.g. qwen3:14b with a bigger GPU
+    strong: SET-YOUR-MODEL
 
 embedding:
   provider: fastembed

@@ -44,6 +44,10 @@ class ProviderConfig(BaseModel):
     """Let reasoning models think before answering (Ollama native API only). Off by default:
     the curator's calls are schema-constrained and thinking multiplies their latency."""
     timeout_s: float = 600.0
+    deadline_s: float = 240.0
+    """Longest one generation may run (Ollama, streamed). Past it the request is cut off --
+    which also stops the server generating -- and treated like a too-long answer (an
+    extraction batch is split and retried). Keeps one runaway reply from stalling the queue."""
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Merged into every request body, for server-specific switches."""
 
@@ -95,13 +99,10 @@ class LLMConfig(ProviderConfig):
     next sleep."""
 
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
-    models: dict[str, ModelRef] = Field(default_factory=lambda: {
-        # Sized for a 4 GB laptop GPU. A bigger card or a hosted model can take `strong`.
-        "fast": ModelRef(model="qwen3:4b"),
-        "strong": ModelRef(model="qwen3:4b"),
-    })
-    """Roles. ``fast`` (many calls, short outputs) and ``strong`` (fewer calls needing more
-    judgment) always exist; define any others and route steps to them."""
+    models: dict[str, ModelRef] = Field(default_factory=dict)
+    """Roles: which model does which work. distill has no default model -- set at least one
+    (``strong``; then every step uses it), any model your server has. ``fast`` (many calls,
+    short outputs) can be a lighter one; define any others and route steps to them."""
     routes: dict[str, str] = Field(default_factory=dict)
     """Step -> role, overriding PURPOSE_ROLES, e.g. ``{judge: strong, answer: chat}``."""
     temperature: float = 0.1
@@ -114,8 +115,15 @@ class LLMConfig(ProviderConfig):
         if not isinstance(v, dict):
             return v
         out = {k: _ref(x) for k, x in v.items()}
-        out.setdefault("fast", {"model": "qwen3:4b"})
-        out.setdefault("strong", out["fast"])
+        # The fill-in line a new config is written with counts as "not set".
+        out = {k: x for k, x in out.items()
+               if (x.get("model") if isinstance(x, dict) else getattr(x, "model", x))
+               != MODEL_PLACEHOLDER}
+        # One model is enough: the other standard role uses it too.
+        if "strong" in out:
+            out.setdefault("fast", out["strong"])
+        elif "fast" in out:
+            out["strong"] = out["fast"]
         return out
 
     def provider(self, name: str) -> ProviderConfig:
@@ -128,11 +136,19 @@ class LLMConfig(ProviderConfig):
         return self.providers[name]
 
     def role_for(self, role: str, purpose: str) -> str:
+        if not self.models:
+            raise ConfigError(NO_MODEL)
         chosen = self.routes.get(purpose, role)
         if chosen not in self.models:
             raise ConfigError(f"llm: role {chosen!r} (for {purpose}) is not defined in "
                               f"llm.models (have: {', '.join(self.models)})")
         return chosen
+
+
+MODEL_PLACEHOLDER = "SET-YOUR-MODEL"
+NO_MODEL = ("no model is set: put the model that should do the work under llm.models in "
+            "distill.yaml (`strong: <model>`) -- any model your server has, e.g. one from "
+            "`ollama list`. distill has no default model.")
 
 
 class EmbeddingConfig(BaseModel):
@@ -441,6 +457,14 @@ def load_config(path: Path | None = None) -> DistillConfig:
     return cfg
 
 
+def models_block(model: str | None) -> str:
+    """The llm.models lines of a new config: the chosen model, or a line to fill in."""
+    if model:
+        return f"  models:\n    strong: {model}\n"
+    return ("  models:\n    strong: SET-YOUR-MODEL   # required, e.g. a name from "
+            "`ollama list`\n")
+
+
 DEFAULT_CONFIG_YAML = """\
 # distill knowledge factory configuration.
 org: {org}
@@ -461,10 +485,9 @@ llm:
   # providers:
   #   hosted: {base_url: "https://api.openai.com/v1", api_key_env: OPENAI_API_KEY}
   #   gpu-box: {base_url: "http://gpu-box:8000/v1"}     # vLLM, LM Studio, llama.cpp ...
-  models:
-    fast: qwen3:4b     # extraction, probes, judging
-    strong: qwen3:4b   # consolidation, briefs, answers -- e.g. gpt-4.1-mini@hosted
-  # routes: {judge: strong}   # send any step (extract, consolidate, brief, probe, judge,
+  # Which model does the work -- any model your server has; distill has no default.
+  # One is enough; add `fast:` for a lighter model on the bulk steps (extraction, probes).
+{models}  # routes: {judge: strong}   # send any step (extract, consolidate, brief, probe, judge,
   #                           # answer) to any role defined above
 
 embedding:

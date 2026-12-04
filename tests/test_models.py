@@ -42,7 +42,8 @@ def test_roles_routes_and_short_form() -> None:
     with pytest.raises(ConfigError, match="no provider"):
         LLMRouter(LLMConfig.model_validate({"models": {"fast": "m@nowhere"}})).endpoint("nowhere")
     with pytest.raises(ConfigError, match="not defined"):
-        LLMConfig.model_validate({"routes": {"answer": "ghost"}}).role_for("strong", "answer")
+        LLMConfig.model_validate({"models": {"strong": "m"},
+                                  "routes": {"answer": "ghost"}}).role_for("strong", "answer")
 
 
 def test_calls_go_to_each_roles_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,7 +54,7 @@ def test_calls_go_to_each_roles_provider(monkeypatch: pytest.MonkeyPatch) -> Non
         body = json.loads(request.content)
         seen.append((request.url.host, body["model"], request.headers.get("authorization")))
         if request.url.path == "/api/chat":
-            return httpx.Response(200, json={"message": {"content": _OK}, "done_reason": "stop"})
+            return httpx.Response(200, json={"message": {"content": _OK}, "done": True, "done_reason": "stop"})
         return httpx.Response(200, json={"choices": [{"message": {"content": _OK}}]})
 
     r = LLMRouter(_cfg(), None, transport=httpx.MockTransport(handler))
@@ -111,3 +112,42 @@ def test_api_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
     e.embed_query("hi")
     assert calls[-1]["input"] == ["search_query: hi"]
     assert e.name == "api:nomic-embed-text|q=search_query: "
+
+
+def test_there_is_no_default_model() -> None:
+    import pytest
+
+    from distill.config import LLMConfig
+    from distill.errors import ConfigError
+
+    empty = LLMConfig()
+    assert empty.models == {}
+    with pytest.raises(ConfigError, match="no model is set"):
+        empty.role_for("strong", "answer")
+    assert LLMConfig(models={"strong": "SET-YOUR-MODEL"}).models == {}, "fill-in line = unset"
+    one = LLMConfig(models={"strong": "mistral-small"})
+    assert one.ref if hasattr(one, "ref") else True
+    assert one.models["fast"].model == one.models["strong"].model == "mistral-small"
+    two = LLMConfig(models={"strong": "big@hosted", "fast": "small"},
+                    providers={"hosted": {"base_url": "https://example/v1"}})
+    assert (two.models["fast"].model, two.models["strong"].provider) == ("small", "hosted")
+
+
+def test_a_runaway_generation_is_stopped_at_the_deadline() -> None:
+    import httpx
+    import pytest
+
+    from distill.config import LLMConfig
+    from distill.errors import LLMTruncated
+    from distill.llm import LLMRouter
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        # Streams forever-ish: chunks, never "done" (a model stuck generating).
+        body = "\n".join('{"message": {"content": "x"}, "done": false}' for _ in range(50))
+        return httpx.Response(200, content=body.encode())
+
+    cfg = LLMConfig(base_url="http://localhost:11434/v1", api="ollama", deadline_s=0.0,
+                    models={"strong": "m"})
+    router = LLMRouter(cfg, transport=httpx.MockTransport(handler))
+    with pytest.raises(LLMTruncated, match="still generating"):
+        router.text("strong", "sys", "hi", purpose="answer")

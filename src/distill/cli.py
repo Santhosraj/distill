@@ -19,7 +19,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from .app import App, open_app
-from .config import CONFIG_FILENAME, DEFAULT_CONFIG_YAML, load_config
+from .config import (
+    CONFIG_FILENAME,
+    DEFAULT_CONFIG_YAML,
+    NO_MODEL,
+    load_config,
+    models_block,
+)
 from .errors import DistillError
 from .model import ADMIN, ChangeStatus, Signal, SignalKind, SignalStatus, UnitStatus
 
@@ -82,13 +88,16 @@ def _who() -> str:
 def init(
     directory: Path = typer.Argument(Path("."), help="Folder for the new knowledge factory."),
     org: str = typer.Option("My organization", help="Organization name used in prompts."),
+    model: str | None = typer.Option(None, help="The model that does the work: any model your "
+                                     "server has (e.g. from `ollama list`). No default."),
 ) -> None:
     """Create a distill.yaml and an empty docs/ folder."""
     directory.mkdir(parents=True, exist_ok=True)
     cfg_path = directory / CONFIG_FILENAME
     if cfg_path.exists():
         raise DistillError(f"{cfg_path} already exists")
-    cfg_path.write_text(DEFAULT_CONFIG_YAML.replace("{org}", org), encoding="utf-8")
+    cfg_path.write_text(DEFAULT_CONFIG_YAML.replace("{org}", org)
+                        .replace("{models}", models_block(model)), encoding="utf-8")
     (directory / "docs").mkdir(exist_ok=True)
     console.print(f"Created [bold]{cfg_path}[/]. Put documents in {directory / 'docs'} (or "
                   "point sources: at your folders), set auth: owners to yourself, then run "
@@ -101,13 +110,15 @@ def demo(
     offline: bool = typer.Option(False, "--offline",
                                  help="Also ingest and sleep with a scripted model (no LLM "
                                       "server needed), to see the pipeline end to end."),
+    model: str | None = typer.Option(None, help="The model to run it with (any model your "
+                                     "server has). Not needed with --offline."),
 ) -> None:
     """Create the Acme demo organization (planted policy change, contradiction, private fact)."""
     from .fixtures.demo import ACME_SCRIPT, write_demo
     from .testing import ScriptedLLM
     from .wake.ingest import ingest
 
-    write_demo(directory, embedding="hash" if offline else None)
+    write_demo(directory, embedding="hash" if offline else None, model=model)
     console.print(f"Acme demo written to [bold]{directory}[/].")
     if not offline:
         console.print(f"Next: cd {directory}; distill doctor; distill serve   (it ingests and "
@@ -167,8 +178,11 @@ def doctor() -> None:
                     if llm.endpoint(ref.provider).api == "ollama" else "")
             state = f"[yellow]not listed by the provider{pull}[/]"
         console.print(f"  role {role}: {ref.id} {state}")
-    steps = ", ".join(f"{p}->{cfg.llm.role_for(r, p)}" for p, r in PURPOSE_ROLES.items())
-    console.print(f"  steps: {steps}")
+    if not cfg.llm.models:
+        console.print(f"  [red]{NO_MODEL}[/]")
+    else:
+        steps = ", ".join(f"{p}->{cfg.llm.role_for(r, p)}" for p, r in PURPOSE_ROLES.items())
+        console.print(f"  steps: {steps}")
     try:
         emb = make_embedder(cfg.embedding)
         emb.embed(["distill doctor"])

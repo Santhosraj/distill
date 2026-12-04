@@ -125,7 +125,8 @@ def test_llm_json_gives_up_after_repair() -> None:
 def test_llm_unreachable_message(tmp_path: Path) -> None:
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
-    llm = OpenAICompatLLM(LLMConfig(), None, transport=httpx.MockTransport(boom))
+    llm = OpenAICompatLLM(LLMConfig(models={"strong": "m"}), None,  # type: ignore[dict-item]
+                          transport=httpx.MockTransport(boom))
     with pytest.raises(LLMError, match="ollama serve"):
         llm.text("strong", "s", "u", purpose="answer")
 
@@ -178,7 +179,8 @@ def test_truncation_is_detected_and_batches_split(app) -> None:  # type: ignore[
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"cand'},
                                                       "finish_reason": "length"}]})
-    llm = OpenAICompatLLM(LLMConfig(api="openai"), None, transport=httpx.MockTransport(handler))
+    llm = OpenAICompatLLM(LLMConfig(api="openai", models={"strong": "m"}), None,  # type: ignore[dict-item]
+                          transport=httpx.MockTransport(handler))
     with pytest.raises(LLMTruncated):
         llm.json("fast", "s", "u", ProbeOut, purpose="probe")
 
@@ -209,9 +211,9 @@ def test_llm_ollama_native_protocol() -> None:
         seen.update(body)
         if body["model"] == "long":
             return httpx.Response(200, json={"message": {"content": '{"q'},
-                                             "done_reason": "length"})
+                                             "done": True, "done_reason": "length"})
         return httpx.Response(200, json={
-            "message": {"content": '{"question": "q", "answer": "a"}'}, "done_reason": "stop",
+            "message": {"content": '{"question": "q", "answer": "a"}'}, "done": True, "done_reason": "stop",
             "prompt_eval_count": 12, "eval_count": 7})
 
     cfg = LLMConfig(num_ctx=8192, models={"fast": "m", "strong": "long"})  # type: ignore[arg-type]

@@ -542,3 +542,19 @@ def test_sign_in_guides_never_mention_a_key() -> None:
     for name in ("claude-code", "claude-ai", "codex", "cursor", "vscode", "mcp"):
         text = g[name].snippet + " ".join(g[name].steps)
         assert KEY_PLACEHOLDER not in text and "Bearer" not in text and "--key" not in text, name
+
+
+def test_init_takes_the_model_you_choose(tmp_path: Path) -> None:
+    import structlog
+    from typer.testing import CliRunner
+
+    from distill.cli import cli
+    from distill.config import load_config
+
+    try:
+        r = CliRunner().invoke(cli, ["init", str(tmp_path / "f"), "--model", "phi4-mini"])
+    finally:
+        structlog.reset_defaults()
+    assert r.exit_code == 0, r.output
+    cfg = load_config(tmp_path / "f" / "distill.yaml")
+    assert cfg.llm.models["strong"].model == "phi4-mini"

@@ -194,13 +194,16 @@ class LLMRouter:
         while True:
             path, body = ep.request(model, messages, schema, max_tokens)
             t0 = time.perf_counter()
+            if ep.api == "ollama":
+                streamed = self._ollama_stream(ep, model, path, body, schema, t0)
+                if streamed is None:      # the server rejected the format: stepped down
+                    continue
+                return streamed
             try:
                 r = ep.client.post(path, json=body)
             except httpx.ConnectError as e:
-                hint = (f" For Ollama: `ollama serve`, then `ollama pull {model}`."
-                        if ep.api == "ollama" else "")
                 raise LLMError(f"cannot reach provider {ep.name!r} at {ep.cfg.base_url}. "
-                               f"Is it running?{hint}") from e
+                               "Is it running?") from e
             except httpx.TimeoutException as e:
                 raise LLMError(f"provider {ep.name!r} timed out after {ep.cfg.timeout_s}s") from e
             latency = int((time.perf_counter() - t0) * 1000)
@@ -209,8 +212,7 @@ class LLMRouter:
                 continue
             break
         if r.status_code == 404 and "model" in r.text.lower():
-            hint = f" For Ollama: `ollama pull {model}`." if ep.api == "ollama" else ""
-            raise LLMError(f"model {model!r} is not available on provider {ep.name!r}.{hint}")
+            raise LLMError(f"model {model!r} is not available on provider {ep.name!r}.")
         if r.status_code >= 400:
             raise LLMError(f"provider {ep.name!r} error {r.status_code}: {r.text[:500]}")
         data = r.json()
@@ -220,14 +222,68 @@ class LLMRouter:
             raise LLMError(f"unexpected response shape from {ep.name!r}: {str(data)[:300]}") from e
         if finish == "length":
             self._log(model, "truncated", usage, latency, cached=False)
-            hint = (f"raise num_ctx (now {ep.cfg.num_ctx})" if ep.api == "ollama"
-                    else "raise the server's context window or llm.max_tokens")
+            hint = "raise the server's context window or llm.max_tokens"
             raise LLMTruncated(
                 f"output cut off after {usage.get('completion_tokens', '?')} tokens (prompt "
                 f"{usage.get('prompt_tokens', '?')}). The model's context window or "
                 f"max_tokens is too small for this request: {hint}."
             )
         return content, usage, latency
+
+    def _ollama_stream(
+        self, ep: Endpoint, model: str, path: str, body: dict[str, Any],
+        schema: dict[str, Any] | None, t0: float,
+    ) -> tuple[str, dict[str, Any], int] | None:
+        """Stream a chat from Ollama, giving up (and so making Ollama stop) at the deadline.
+        Returns None when the server rejected the structured format and we stepped down."""
+        parts: list[str] = []
+        final: dict[str, Any] = {}
+        deadline = t0 + ep.cfg.deadline_s
+        try:
+            with ep.client.stream("POST", path, json={**body, "stream": True}) as r:
+                if r.status_code >= 400:
+                    text = r.read().decode("utf-8", "replace")
+                    if (r.status_code in (400, 422) and schema is not None
+                            and re.search(r"format|schema|json", text, re.I) and ep.step_down()):
+                        return None
+                    if r.status_code == 404 and "model" in text.lower():
+                        raise LLMError(f"model {model!r} is not available on provider "
+                                       f"{ep.name!r}. For Ollama: `ollama pull {model}`.")
+                    raise LLMError(f"provider {ep.name!r} error {r.status_code}: {text[:500]}")
+                for line in r.iter_lines():
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    if chunk.get("error"):
+                        raise LLMError(f"provider {ep.name!r} error: {chunk['error']}")
+                    parts.append((chunk.get("message") or {}).get("content") or "")
+                    if chunk.get("done"):
+                        final = chunk
+                        break
+                    if time.perf_counter() > deadline:
+                        break     # leaving the block closes the stream; Ollama stops too
+        except httpx.ConnectError as e:
+            raise LLMError(f"cannot reach provider {ep.name!r} at {ep.cfg.base_url}. Is it "
+                           f"running? For Ollama: `ollama serve`, then `ollama pull {model}`."
+                           ) from e
+        except httpx.TimeoutException as e:
+            raise LLMError(f"provider {ep.name!r} timed out after {ep.cfg.timeout_s}s") from e
+        latency = int((time.perf_counter() - t0) * 1000)
+        usage = {"prompt_tokens": final.get("prompt_eval_count"),
+                 "completion_tokens": final.get("eval_count")}
+        if not final:
+            self._log(model, "truncated", usage, latency, cached=False)
+            raise LLMTruncated(
+                f"the model was still generating after {ep.cfg.deadline_s:.0f}s and was "
+                "stopped (llm.deadline_s); a smaller request, a faster model, or a model that "
+                "fits in GPU memory helps.")
+        if final.get("done_reason") == "length":
+            self._log(model, "truncated", usage, latency, cached=False)
+            raise LLMTruncated(
+                f"output cut off after {usage.get('completion_tokens', '?')} tokens (prompt "
+                f"{usage.get('prompt_tokens', '?')}). The model's context window or max_tokens "
+                f"is too small for this request: raise num_ctx (now {ep.cfg.num_ctx}).")
+        return "".join(parts), usage, latency
 
     def _log(self, model: str, purpose: str, usage: dict[str, Any], latency: int,
              cached: bool) -> None:

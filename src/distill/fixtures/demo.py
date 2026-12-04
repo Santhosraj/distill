@@ -24,10 +24,7 @@ data_dir: distill-data
 
 llm:
   base_url: http://localhost:11434/v1
-  models:
-    fast: qwen3:4b
-    strong: qwen3:4b
-
+{models}
 sources:
   - name: docs
     type: folder
@@ -46,13 +43,16 @@ serve:
 """
 
 
-def write_demo(target: Path, *, embedding: str | None = None) -> Path:
+def write_demo(target: Path, *, embedding: str | None = None,
+               model: str | None = None) -> Path:
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")
     src = resources.files("distill.fixtures") / "acme"
     with resources.as_file(src) as acme:
         shutil.copytree(acme, target, dirs_exist_ok=True)
-    cfg = DEMO_CONFIG
+    from ..config import models_block
+
+    cfg = DEMO_CONFIG.replace("{models}", models_block(model))
     if embedding:
         cfg += f"\nembedding:\n  provider: {embedding}\n"
     (target / "distill.yaml").write_text(cfg, encoding="utf-8")

@@ -136,8 +136,7 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
     let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
     let ok = query_param(query, "state").as_deref() == Some(state.as_str());
     let code = query_param(query, "code");
-    let msg = if ok && code.is_some() { "Signed in. You can close this tab." } else { "Sign-in failed. You can close this tab." };
-    let body = format!("<!doctype html><meta charset=utf-8><title>distill</title><body style=\"font:16px system-ui;margin:20vh auto;max-width:420px\"><h2>{msg}</h2></body>");
+    let body = result_page(ok && code.is_some());
     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     if !ok {
         return Err("the sign-in response did not match this request".into());
@@ -154,6 +153,35 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
         .into_json()
         .map_err(|e| e.to_string())?;
     token_from(&v, &client_id, &token, None)
+}
+
+/// The page the browser shows when it comes back to distill-agent: in distill's own style,
+/// light or dark with the system, and nothing to do but close it.
+fn result_page(ok: bool) -> String {
+    let (mark, title, text) = if ok {
+        ("<path d=\"M7 12.5l3.2 3.2L17 9\" />", "Signed in to distill",
+         "You can close this tab and go back to your terminal.")
+    } else {
+        ("<path d=\"M8 8l8 8M16 8l-8 8\" />", "Sign-in didn't finish",
+         "Close this tab and run <code>distill-agent login</code> again.")
+    };
+    let tone = if ok { "var(--accent)" } else { "var(--bad)" };
+    format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>
+:root{{--paper:#f5f2eb;--panel:#fffdf8;--ink:#1c1b18;--muted:#7d786e;--rule:#e2dccf;--accent:#1d5a48;--bad:#9e3527}}
+@media (prefers-color-scheme:dark){{:root{{--paper:#131311;--panel:#1a1a17;--ink:#ece8df;--muted:#8f897d;--rule:#2d2b26;--accent:#7cc2a6;--bad:#e88676}}}}
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--paper);color:var(--ink);
+font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background-image:radial-gradient(var(--rule) 1px,transparent 1px);background-size:18px 18px}}
+main{{width:min(420px,calc(100% - 32px));background:var(--panel);border:1px solid var(--rule);border-radius:12px;padding:30px 30px 26px;
+box-shadow:0 18px 40px -28px rgba(0,0,0,.45);animation:rise .45s cubic-bezier(.2,.7,.2,1) both}}
+svg{{width:44px;height:44px;border-radius:50%;background:color-mix(in srgb,{tone} 14%,transparent);padding:9px;stroke:{tone};
+stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}}
+svg path{{stroke-dasharray:24;stroke-dashoffset:24;animation:draw .5s .25s cubic-bezier(.2,.7,.2,1) forwards}}
+h1{{font:400 26px/1.2 "Iowan Old Style",Palatino,Georgia,serif;margin:16px 0 6px}}p{{color:var(--muted);margin:0}}
+small{{display:block;margin-top:18px;font:11px ui-monospace,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}}
+code{{font:13px ui-monospace,Consolas,monospace}}
+@keyframes rise{{from{{opacity:0;transform:translateY(8px)}}to{{opacity:1;transform:none}}}}@keyframes draw{{to{{stroke-dashoffset:0}}}}
+@media (prefers-reduced-motion:reduce){{main,svg path{{animation:none;stroke-dashoffset:0}}}}
+</style></head><body><main><svg viewBox="0 0 24 24">{mark}</svg><h1>{title}</h1><p>{text}</p><small>distill</small></main></body></html>"#)
 }
 
 pub fn refresh(s: &SignIn) -> Result<SignIn, String> {

@@ -20,6 +20,7 @@ start), as ``GET /api/context`` for any other platform, and by ``distill context
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from datetime import timedelta
 
@@ -66,8 +67,12 @@ def promoted(app: App) -> list[str]:
     return list(json.loads(raw).get("ids", [])) if raw else []
 
 
+_STEP = re.compile(r"^\(?\d{1,2}[.)]\s+")
+
+
 def _first_sentence(text: str, n: int = 170) -> str:
     line = next((ln.strip("#-*> ").strip() for ln in text.splitlines() if ln.strip()), "")
+    line = _STEP.sub("", line)   # "1. Merge your change ..." -> "Merge your change ..."
     cut = line.find(". ")
     s = line[: cut + 1] if 0 < cut < n else line
     return s if len(s) <= n else s[: n - 1] + "…"

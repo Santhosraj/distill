@@ -1,5 +1,8 @@
 # distill
 
+[![CI](https://github.com/Santhosraj/distill/actions/workflows/ci.yml/badge.svg)](https://github.com/Santhosraj/distill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 An AI knowledge factory for an organization. distill reads what your organization writes —
 documents, Slack, GitHub, Notion, Confluence, Drive — and *consolidates* it into curated,
 cited, versioned, permission-aware knowledge for your **agents** to read. It runs itself:
@@ -50,6 +53,7 @@ Three principles:
 ## Quick start
 
 ```bash
+git clone https://github.com/Santhosraj/distill && cd distill
 pip install -e ".[all]"            # or: pip install -e . fastembed mcp fastapi uvicorn
 
 # See the whole pipeline with no LLM server (scripted model):
@@ -196,6 +200,7 @@ what each person reads, comes from rules in `distill.yaml` (`auth:`). Organizati
 their domain; an individual lists themselves as owner.
 
 ```sh
+curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/install.sh | sh   # Windows: install.ps1
 distill-agent connect claude-code --install --url https://distill.acme.internal
 # then in Claude Code: /mcp -> distill -> sign in.  Codex, claude.ai, Cursor, VS Code: same URL.
 ```
@@ -410,3 +415,11 @@ The web app lives in `web/` (Next.js, Tailwind, shadcn/ui, Motion). `cd web && n
 builds it into `src/distill/serve/web`, which `distill serve` serves at `/`. The build is
 committed, so installing distill needs no Node. See [web/README.md](web/README.md) for running
 it on its own server or in development.
+
+## Contributing, security, license
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the checks CI
+runs. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a
+public issue. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+distill is released under the [MIT License](LICENSE).

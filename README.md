@@ -36,6 +36,9 @@ Three principles:
                     one Markdown file per unit                 7 prune        archive what lost its sources
 ```
 
+
+**New here? [GETTING_STARTED.md](GETTING_STARTED.md)** walks through setting distill up for yourself or for an organization, from cloning to your agents using it.
+
 ## Where the ideas come from
 
 | Source | Idea | Where it lives here |

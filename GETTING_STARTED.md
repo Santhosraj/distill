@@ -25,19 +25,32 @@ when you use a local model.
 ### 1. Install (about 10 minutes)
 
 You need Python 3.11+, git, and [Ollama](https://ollama.com) (or any OpenAI-compatible model
-server). For `distill-agent` you also need [Rust](https://rustup.rs) until release binaries are
-published.
+server).
 
 ```sh
-git clone https://github.com/<owner>/distill && cd distill
+git clone https://github.com/Santhosraj/distill && cd distill
 python -m venv .venv
 .venv/Scripts/activate            # Windows;  source .venv/bin/activate  on macOS/Linux
 pip install -e ".[embed,mcp,server]"
 ollama pull qwen3:4b              # fits a 4 GB GPU; qwen3:8b or larger if you can
-
-cd agent && cargo build --release && cd ..
-# put agent/target/release/distill-agent(.exe) on your PATH
 ```
+
+Then install `distill-agent` (it goes to `~/.distill/bin`, checked against the release's
+SHA-256 sums):
+
+```sh
+# macOS / Linux
+curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://github.com/Santhosraj/distill/releases/latest/download/install.ps1 | iex
+```
+
+Or download the binary for your system from
+[Releases](https://github.com/Santhosraj/distill/releases), or build it with
+[Rust](https://rustup.rs): `cd agent && cargo build --release`.
 
 ### 2. Create your factory
 
@@ -119,7 +132,7 @@ follows rules you set.
 On a Linux VM (a GPU helps with local models):
 
 ```sh
-git clone https://github.com/<owner>/distill && cd distill/deploy
+git clone https://github.com/Santhosraj/distill && cd distill/deploy
 # edit factory/distill.yaml (below), then:
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen3:8b
@@ -182,11 +195,14 @@ the README for each source's options.
 
 ### 4. Roll it out to people
 
-Send everyone the URL and one line:
+Send everyone the URL and two lines: install `distill-agent` (above), then
 
 ```sh
 distill-agent connect claude-code --install --url https://distill.example.com
 ```
+
+To serve the installers from inside your network, mirror a release's files and point people
+at it with `DISTILL_DOWNLOAD_URL=https://mirror.example.com/distill`.
 
 Then, in Claude Code: `/mcp`, choose **distill**, choose **Authenticate**, and sign in with
 their company account. For other platforms:
@@ -197,7 +213,7 @@ their company account. For other platforms:
 | **Codex** | In `~/.codex/config.toml`: `[mcp_servers.distill]` with `url = "https://distill.example.com/mcp"` |
 | **Cursor / VS Code** | The `/mcp` URL in their MCP config; they sign in when it connects |
 | **Claude Desktop** | `distill-agent login` then `distill-agent connect claude-desktop --install` |
-| **Your own agents** | `pip install "distill @ git+https://github.com/<owner>/distill"`, then `from distill.client import Distill` (tool definitions for any model). Or plain HTTP at `/api`, documented at `/docs` |
+| **Your own agents** | `pip install "distill @ git+https://github.com/Santhosraj/distill"`, then `from distill.client import Distill` (tool definitions for any model). Or plain HTTP at `/api`, documented at `/docs` |
 
 Headless bots that can't sign in get a key: `distill keys add support-bot --groups staff`.
 

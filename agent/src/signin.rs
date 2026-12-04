@@ -32,7 +32,9 @@ pub fn challenge(verifier: &str) -> String {
 pub fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -44,14 +46,24 @@ fn dec(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'+' => { out.push(b' '); i += 1; }
-            b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    Ok(v) => { out.push(v); i += 3; }
-                    Err(_) => { out.push(b'%'); i += 1; }
-                }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
             }
-            b => { out.push(b); i += 1; }
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 3;
+                }
+                Err(_) => {
+                    out.push(b'%');
+                    i += 1;
+                }
+            },
+            b => {
+                out.push(b);
+                i += 1;
+            }
         }
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -68,7 +80,12 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build()
 }
 
-fn token_from(v: &Value, client_id: &str, endpoint: &str, who: Option<String>) -> Result<SignIn, String> {
+fn token_from(
+    v: &Value,
+    client_id: &str,
+    endpoint: &str,
+    who: Option<String>,
+) -> Result<SignIn, String> {
     let access = v["access_token"].as_str().ok_or("the factory did not return a token")?;
     Ok(SignIn {
         client_id: client_id.into(),
@@ -101,7 +118,10 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
     let (authorize, token, register) = (
         meta["authorization_endpoint"].as_str().ok_or("no authorization endpoint")?.to_string(),
         meta["token_endpoint"].as_str().ok_or("no token endpoint")?.to_string(),
-        meta["registration_endpoint"].as_str().ok_or("the factory does not accept new clients")?.to_string(),
+        meta["registration_endpoint"]
+            .as_str()
+            .ok_or("the factory does not accept new clients")?
+            .to_string(),
     );
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -114,7 +134,8 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
         .map_err(|e| format!("registration failed: {e}"))?
         .into_json()
         .map_err(|e| e.to_string())?;
-    let client_id = reg["client_id"].as_str().ok_or("registration returned no client id")?.to_string();
+    let client_id =
+        reg["client_id"].as_str().ok_or("registration returned no client id")?.to_string();
     let verifier = random(48)?;
     let state = random(18)?;
     let resource = format!("{base}/mcp");
@@ -142,13 +163,20 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
         return Err("the sign-in response did not match this request".into());
     }
     let code = code.ok_or_else(|| {
-        query_param(query, "error_description").or_else(|| query_param(query, "error"))
+        query_param(query, "error_description")
+            .or_else(|| query_param(query, "error"))
             .unwrap_or_else(|| "no code returned".into())
     })?;
     let v: Value = http
         .post(&token)
-        .send_form(&[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &redirect),
-                     ("client_id", &client_id), ("code_verifier", &verifier), ("resource", &resource)])
+        .send_form(&[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", &redirect),
+            ("client_id", &client_id),
+            ("code_verifier", &verifier),
+            ("resource", &resource),
+        ])
         .map_err(|e| format!("token exchange failed: {e}"))?
         .into_json()
         .map_err(|e| e.to_string())?;
@@ -159,14 +187,21 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
 /// light or dark with the system, and nothing to do but close it.
 fn result_page(ok: bool) -> String {
     let (mark, title, text) = if ok {
-        ("<path d=\"M7 12.5l3.2 3.2L17 9\" />", "Signed in to distill",
-         "You can close this tab and go back to your terminal.")
+        (
+            "<path d=\"M7 12.5l3.2 3.2L17 9\" />",
+            "Signed in to distill",
+            "You can close this tab and go back to your terminal.",
+        )
     } else {
-        ("<path d=\"M8 8l8 8M16 8l-8 8\" />", "Sign-in didn't finish",
-         "Close this tab and run <code>distill-agent login</code> again.")
+        (
+            "<path d=\"M8 8l8 8M16 8l-8 8\" />",
+            "Sign-in didn't finish",
+            "Close this tab and run <code>distill-agent login</code> again.",
+        )
     };
     let tone = if ok { "var(--accent)" } else { "var(--bad)" };
-    format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>
+    format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>
 :root{{--paper:#f5f2eb;--panel:#fffdf8;--ink:#1c1b18;--muted:#7d786e;--rule:#e2dccf;--accent:#1d5a48;--bad:#9e3527}}
 @media (prefers-color-scheme:dark){{:root{{--paper:#131311;--panel:#1a1a17;--ink:#ece8df;--muted:#8f897d;--rule:#2d2b26;--accent:#7cc2a6;--bad:#e88676}}}}
 *{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--paper);color:var(--ink);
@@ -181,14 +216,19 @@ small{{display:block;margin-top:18px;font:11px ui-monospace,Consolas,monospace;l
 code{{font:13px ui-monospace,Consolas,monospace}}
 @keyframes rise{{from{{opacity:0;transform:translateY(8px)}}to{{opacity:1;transform:none}}}}@keyframes draw{{to{{stroke-dashoffset:0}}}}
 @media (prefers-reduced-motion:reduce){{main,svg path{{animation:none;stroke-dashoffset:0}}}}
-</style></head><body><main><svg viewBox="0 0 24 24">{mark}</svg><h1>{title}</h1><p>{text}</p><small>distill</small></main></body></html>"#)
+</style></head><body><main><svg viewBox="0 0 24 24">{mark}</svg><h1>{title}</h1><p>{text}</p><small>distill</small></main></body></html>"#
+    )
 }
 
 pub fn refresh(s: &SignIn) -> Result<SignIn, String> {
     let rt = s.refresh_token.as_deref().ok_or("sign-in expired; run `distill-agent login`")?;
     let v: Value = agent()
         .post(&s.token_endpoint)
-        .send_form(&[("grant_type", "refresh_token"), ("refresh_token", rt), ("client_id", &s.client_id)])
+        .send_form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", rt),
+            ("client_id", &s.client_id),
+        ])
         .map_err(|_| "sign-in expired; run `distill-agent login`".to_string())?
         .into_json()
         .map_err(|e| e.to_string())?;
@@ -206,8 +246,10 @@ mod tests {
     #[test]
     fn pkce_challenge_matches_rfc7636_example() {
         // RFC 7636 appendix B.
-        assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-                   "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(
+            challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
     }
 
     #[test]

@@ -107,11 +107,19 @@ fn write(saved: &Saved) -> Result<PathBuf, String> {
 }
 
 pub fn save_key(url: &str, key: &str) -> Result<PathBuf, String> {
-    write(&Saved { url: Some(url.trim_end_matches('/').into()), key: Some(key.into()), sign_in: None })
+    write(&Saved {
+        url: Some(url.trim_end_matches('/').into()),
+        key: Some(key.into()),
+        sign_in: None,
+    })
 }
 
 pub fn save_sign_in(url: &str, s: &SignIn) -> Result<PathBuf, String> {
-    write(&Saved { url: Some(url.trim_end_matches('/').into()), key: None, sign_in: Some(s.clone()) })
+    write(&Saved {
+        url: Some(url.trim_end_matches('/').into()),
+        key: None,
+        sign_in: Some(s.clone()),
+    })
 }
 
 pub fn forget() -> bool {

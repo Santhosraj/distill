@@ -16,7 +16,11 @@ const MAX_BYTES: u64 = 3_000_000;
 fn norm(p: &str) -> String {
     let s = p.replace('\\', "/");
     let s = s.trim_end_matches('/').to_string();
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s
+    }
 }
 
 /// Whether `cwd` is inside one of `dirs` (';'-separated on Windows, ':' elsewhere).
@@ -54,11 +58,10 @@ fn run(client: &Client) -> Result<String, String> {
     File::open(p)
         .and_then(|f| f.take(MAX_BYTES).read_to_end(&mut bytes))
         .map_err(|e| format!("cannot read the transcript: {e}"))?;
-    let session = event
-        .get("session_id")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let session =
+        event.get("session_id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| {
+            p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+        });
     let r = client.post_json(
         "/api/traces",
         &json!({ "session_id": session, "transcript": String::from_utf8_lossy(&bytes),

@@ -49,16 +49,20 @@ pub fn show(client: &Client, settings: &Settings, platform: Option<&str>) -> Res
     let Some(name) = platform else {
         println!("Platforms (distill-agent connect <platform> [--install]):\n");
         for g in &guides {
-            let inst = if g["installable"].as_bool().unwrap_or(false) { "  (--install)" } else { "" };
-            println!("  {:<18} {}{}", g["platform"].as_str().unwrap_or(""),
-                     g["title"].as_str().unwrap_or(""), inst);
+            let inst =
+                if g["installable"].as_bool().unwrap_or(false) { "  (--install)" } else { "" };
+            println!(
+                "  {:<18} {}{}",
+                g["platform"].as_str().unwrap_or(""),
+                g["title"].as_str().unwrap_or(""),
+                inst
+            );
         }
         return Ok(());
     };
-    let g = guides
-        .iter()
-        .find(|g| g["platform"].as_str() == Some(name))
-        .ok_or_else(|| format!("unknown platform {name:?}; run `distill-agent connect` to list them"))?;
+    let g = guides.iter().find(|g| g["platform"].as_str() == Some(name)).ok_or_else(|| {
+        format!("unknown platform {name:?}; run `distill-agent connect` to list them")
+    })?;
     println!("{}\n\n{}\n", g["title"].as_str().unwrap_or(""), g["summary"].as_str().unwrap_or(""));
     for step in g["steps"].as_array().into_iter().flatten() {
         println!("  - {}", fill(step.as_str().unwrap_or("")));
@@ -73,7 +77,8 @@ pub fn show(client: &Client, settings: &Settings, platform: Option<&str>) -> Res
 /// This program at a stable place (~/.distill/bin), so the hooks and configs that point at
 /// it survive the download or build folder being cleaned up. Copies itself there if needed.
 fn exe() -> Result<String, String> {
-    let current = std::env::current_exe().map_err(|e| format!("cannot locate this program: {e}"))?;
+    let current =
+        std::env::current_exe().map_err(|e| format!("cannot locate this program: {e}"))?;
     let name = current.file_name().map(|n| n.to_owned()).unwrap_or_else(|| "distill-agent".into());
     let dir = home().join(".distill").join("bin");
     let stable = dir.join(name);
@@ -107,8 +112,11 @@ fn run(args: &[&str], stdin: Option<&str>) -> Result<String, String> {
         Ok(text)
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("`{}` failed: {}", args[..args.len().min(4)].join(" "),
-                    if err.trim().is_empty() { text.trim().to_string() } else { err.trim().to_string() }))
+        Err(format!(
+            "`{}` failed: {}",
+            args[..args.len().min(4)].join(" "),
+            if err.trim().is_empty() { text.trim().to_string() } else { err.trim().to_string() }
+        ))
     }
 }
 
@@ -129,7 +137,8 @@ pub fn stage_marketplace() -> Result<PathBuf, String> {
     }]}]}});
     for variant in ["distill", "distill-key"] {
         let hooks_path = root.join(format!("plugins/{variant}/hooks/hooks.json"));
-        fs::create_dir_all(hooks_path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+        fs::create_dir_all(hooks_path.parent().unwrap_or(Path::new(".")))
+            .map_err(|e| e.to_string())?;
         fs::write(&hooks_path, serde_json::to_string_pretty(&hooks).unwrap_or_default())
             .map_err(|e| e.to_string())?;
     }
@@ -138,8 +147,12 @@ pub fn stage_marketplace() -> Result<PathBuf, String> {
 
 /// Install the Claude Code plugin: `distill` (sign in; Claude Code runs the OAuth sign-in
 /// when you connect) or, with a key, `distill-key`. The other variant is removed.
-pub fn install_claude_code(s: &Settings, with_key: bool, send_sessions: bool, trace_dirs: &str)
-                           -> Result<Vec<String>, String> {
+pub fn install_claude_code(
+    s: &Settings,
+    with_key: bool,
+    send_sessions: bool,
+    trace_dirs: &str,
+) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let market = stage_marketplace()?;
     let market_s = market.to_string_lossy().into_owned();
@@ -167,13 +180,21 @@ pub fn install_claude_code(s: &Settings, with_key: bool, send_sessions: bool, tr
     if with_key {
         values["key"] = json!(s.key.as_deref().ok_or("no key to save")?);
     }
-    run(&["claude", "plugin", "configure", &format!("{plugin}@distill"), "--values-stdin"],
-        Some(&values.to_string()))?;
-    done.push(format!("saved the factory URL{} in its settings", if with_key { " and key" } else { "" }));
+    run(
+        &["claude", "plugin", "configure", &format!("{plugin}@distill"), "--values-stdin"],
+        Some(&values.to_string()),
+    )?;
+    done.push(format!(
+        "saved the factory URL{} in its settings",
+        if with_key { " and key" } else { "" }
+    ));
     if !with_key {
         done.push("in Claude Code, run /mcp and choose distill to sign in".into());
         if s.sign_in.is_none() && send_sessions {
-            done.push("to send finished sessions to the curator, also run `distill-agent login` once".into());
+            done.push(
+                "to send finished sessions to the curator, also run `distill-agent login` once"
+                    .into(),
+            );
         }
     }
     Ok(done)
@@ -206,12 +227,14 @@ pub fn codex_with_distill(existing: &str, mcp_url: &str) -> String {
     }
     text.push_str(&format!(
         "# The organization's knowledge factory (distill). The key is read from DISTILL_KEY.\n\
-         [mcp_servers.distill]\nurl = \"{mcp_url}\"\nbearer_token_env_var = \"DISTILL_KEY\"\n"));
+         [mcp_servers.distill]\nurl = \"{mcp_url}\"\nbearer_token_env_var = \"DISTILL_KEY\"\n"
+    ));
     text
 }
 
 pub fn install_codex(s: &Settings, path: &Path) -> Result<Vec<String>, String> {
-    let key = s.key.as_deref().ok_or("--install needs a key: --key dk_... or `distill-agent login`")?;
+    let key =
+        s.key.as_deref().ok_or("--install needs a key: --key dk_... or `distill-agent login`")?;
     let existing = if path.exists() {
         fs::copy(path, path.with_extension("toml.bak")).map_err(|e| e.to_string())?;
         fs::read_to_string(path).map_err(|e| e.to_string())?
@@ -226,7 +249,10 @@ pub fn install_codex(s: &Settings, path: &Path) -> Result<Vec<String>, String> {
     let mut done = vec![format!("added distill to {}", path.display())];
     if cfg!(windows) {
         run(&["setx", "DISTILL_KEY", key], None)?;
-        done.push("set DISTILL_KEY for your Windows user (open a new terminal for Codex to see it)".into());
+        done.push(
+            "set DISTILL_KEY for your Windows user (open a new terminal for Codex to see it)"
+                .into(),
+        );
     } else {
         done.push("add your key to your shell profile:  export DISTILL_KEY=<your key>".into());
     }
@@ -257,8 +283,11 @@ pub fn install_claude_desktop(s: &Settings, path: &Path) -> Result<Vec<String>, 
     let mut cfg: Value = if path.exists() {
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
         fs::copy(path, path.with_extension("json.bak")).map_err(|e| e.to_string())?;
-        if text.trim().is_empty() { json!({}) } else {
-            serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?
+        if text.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&text)
+                .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?
         }
     } else {
         json!({})
@@ -274,9 +303,12 @@ pub fn install_claude_desktop(s: &Settings, path: &Path) -> Result<Vec<String>, 
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(path, serde_json::to_string_pretty(&cfg).unwrap_or_default()).map_err(|e| e.to_string())?;
-    Ok(vec![format!("added distill to {}", path.display()),
-            "restart Claude Desktop to load it".to_string()])
+    fs::write(path, serde_json::to_string_pretty(&cfg).unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    Ok(vec![
+        format!("added distill to {}", path.display()),
+        "restart Claude Desktop to load it".to_string(),
+    ])
 }
 
 #[cfg(test)]
@@ -289,8 +321,12 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("claude_desktop_config.json");
         fs::write(&path, r#"{"mcpServers":{"other":{"command":"x"}},"theme":"dark"}"#).unwrap();
-        let s = Settings { url: "https://kb.acme.io".into(), key: Some("dk_x".into()), key_from: "--key",
-                           sign_in: None };
+        let s = Settings {
+            url: "https://kb.acme.io".into(),
+            key: Some("dk_x".into()),
+            key_from: "--key",
+            sign_in: None,
+        };
         install_claude_desktop(&s, &path).unwrap();
         let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["theme"], "dark");
@@ -310,7 +346,8 @@ mod tests {
         assert!(after.contains("[mcp_servers.other]") && after.contains("[profiles.a]"));
         assert!(!after.contains("http://old/mcp") && !after.contains("tools.ask"));
         assert_eq!(after.matches("[mcp_servers.distill]").count(), 1);
-        assert!(after.contains("url = \"https://kb.acme.io/mcp\"\nbearer_token_env_var = \"DISTILL_KEY\""));
+        assert!(after
+            .contains("url = \"https://kb.acme.io/mcp\"\nbearer_token_env_var = \"DISTILL_KEY\""));
         assert!(codex_with_distill("", "u").starts_with("# The organization"));
     }
 
@@ -322,11 +359,13 @@ mod tests {
             }
         }
         let find = |path: &str| PLUGIN_FILES.iter().find(|(p, _)| *p == path).unwrap().1;
-        let signin: Value = serde_json::from_str(find("plugins/distill/.claude-plugin/plugin.json")).unwrap();
+        let signin: Value =
+            serde_json::from_str(find("plugins/distill/.claude-plugin/plugin.json")).unwrap();
         assert!(signin["userConfig"].get("key").is_none(), "the sign-in plugin asks for no key");
         let mcp: Value = serde_json::from_str(find("plugins/distill/.mcp.json")).unwrap();
         assert!(mcp["mcpServers"]["distill"].get("headers").is_none());
-        let manifest: Value = serde_json::from_str(find("plugins/distill-key/.claude-plugin/plugin.json")).unwrap();
+        let manifest: Value =
+            serde_json::from_str(find("plugins/distill-key/.claude-plugin/plugin.json")).unwrap();
         assert!(PLUGIN_FILES.iter().any(|(p, _)| p.ends_with("commands/review.md")));
         assert_eq!(manifest["name"], "distill-key");
         assert!(manifest["userConfig"]["key"]["sensitive"].as_bool().unwrap());

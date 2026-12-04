@@ -25,15 +25,41 @@ impl Style {
         Style { on: tty && !no_color && vt }
     }
     fn w(&self, code: &str, s: &str) -> String {
-        if self.on { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
+        if self.on {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
     }
-    pub fn bold(&self, s: &str) -> String { self.w("1", s) }
-    pub fn dim(&self, s: &str) -> String { self.w("2", s) }
-    pub fn green(&self, s: &str) -> String { self.w("32", s) }
-    pub fn yellow(&self, s: &str) -> String { self.w("33", s) }
-    pub fn red(&self, s: &str) -> String { self.w("31", s) }
-    fn del(&self, s: &str) -> String { if self.on { self.w("31;9", s) } else { format!("[-{s}-]") } }
-    fn ins(&self, s: &str) -> String { if self.on { self.w("32;1", s) } else { format!("{{+{s}+}}") } }
+    pub fn bold(&self, s: &str) -> String {
+        self.w("1", s)
+    }
+    pub fn dim(&self, s: &str) -> String {
+        self.w("2", s)
+    }
+    pub fn green(&self, s: &str) -> String {
+        self.w("32", s)
+    }
+    pub fn yellow(&self, s: &str) -> String {
+        self.w("33", s)
+    }
+    pub fn red(&self, s: &str) -> String {
+        self.w("31", s)
+    }
+    fn del(&self, s: &str) -> String {
+        if self.on {
+            self.w("31;9", s)
+        } else {
+            format!("[-{s}-]")
+        }
+    }
+    fn ins(&self, s: &str) -> String {
+        if self.on {
+            self.w("32;1", s)
+        } else {
+            format!("{{+{s}+}}")
+        }
+    }
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -41,8 +67,13 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 const OPS: [(&str, &str); 7] = [
-    ("SUPERSEDE", "replacement"), ("CONTRADICT", "contradiction"), ("UPDATE", "correction"),
-    ("ARCHIVE", "retirement"), ("ADD", "addition"), ("MERGE", "merge"), ("NOOP", "no change"),
+    ("SUPERSEDE", "replacement"),
+    ("CONTRADICT", "contradiction"),
+    ("UPDATE", "correction"),
+    ("ARCHIVE", "retirement"),
+    ("ADD", "addition"),
+    ("MERGE", "merge"),
+    ("NOOP", "no change"),
 ];
 
 fn op_word(op: &str) -> &str {
@@ -56,13 +87,17 @@ pub fn word_diff(a: &str, b: &str, st: &Style) -> String {
         let mut cur = String::new();
         for ch in t.chars() {
             if ch.is_whitespace() {
-                if !cur.is_empty() { out.push(std::mem::take(&mut cur)); }
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
                 out.push(ch.to_string());
             } else {
                 cur.push(ch);
             }
         }
-        if !cur.is_empty() { out.push(cur); }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
         out
     };
     let (x, y) = (split(a), split(b));
@@ -73,7 +108,8 @@ pub fn word_diff(a: &str, b: &str, st: &Style) -> String {
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            dp[i][j] = if x[i] == y[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
+            dp[i][j] =
+                if x[i] == y[j] { dp[i + 1][j + 1] + 1 } else { dp[i + 1][j].max(dp[i][j + 1]) };
         }
     }
     let (mut i, mut j, mut out) = (0, 0, String::new());
@@ -83,15 +119,27 @@ pub fn word_diff(a: &str, b: &str, st: &Style) -> String {
             i += 1;
             j += 1;
         } else if dp[i + 1][j] >= dp[i][j + 1] {
-            if !x[i].trim().is_empty() { out.push_str(&st.del(&x[i])); } else { out.push_str(&x[i]); }
+            if !x[i].trim().is_empty() {
+                out.push_str(&st.del(&x[i]));
+            } else {
+                out.push_str(&x[i]);
+            }
             i += 1;
         } else {
-            if !y[j].trim().is_empty() { out.push_str(&st.ins(&y[j])); } else { out.push_str(&y[j]); }
+            if !y[j].trim().is_empty() {
+                out.push_str(&st.ins(&y[j]));
+            } else {
+                out.push_str(&y[j]);
+            }
             j += 1;
         }
     }
-    x[i..].iter().for_each(|t| out.push_str(&if t.trim().is_empty() { t.clone() } else { st.del(t) }));
-    y[j..].iter().for_each(|t| out.push_str(&if t.trim().is_empty() { t.clone() } else { st.ins(t) }));
+    x[i..]
+        .iter()
+        .for_each(|t| out.push_str(&if t.trim().is_empty() { t.clone() } else { st.del(t) }));
+    y[j..]
+        .iter()
+        .for_each(|t| out.push_str(&if t.trim().is_empty() { t.clone() } else { st.ins(t) }));
     out
 }
 
@@ -101,12 +149,16 @@ pub fn print_inbox(c: &Client, st: &Style) -> Result<(), String> {
     let b = c.get_json("/api/inbox", &[])?;
     let a = &b["auto"];
     let state = if a["enabled"].as_bool().unwrap_or(false) {
-        format!("factory {} · last sleep {} · next {}",
-                a["running"].as_str().unwrap_or("idle"),
-                a["last_sleep_at"].as_str().map(|t| &t[..16.min(t.len())]).unwrap_or("never"),
-                a["sleep_due"].as_str().map(|r| format!("now ({r})"))
-                    .unwrap_or_else(|| a["next_nightly_sleep"].as_str().map(|t| t[..16.min(t.len())].to_string())
-                        .unwrap_or_else(|| "on triggers".into())))
+        format!(
+            "factory {} · last sleep {} · next {}",
+            a["running"].as_str().unwrap_or("idle"),
+            a["last_sleep_at"].as_str().map(|t| &t[..16.min(t.len())]).unwrap_or("never"),
+            a["sleep_due"].as_str().map(|r| format!("now ({r})")).unwrap_or_else(|| a
+                ["next_nightly_sleep"]
+                .as_str()
+                .map(|t| t[..16.min(t.len())].to_string())
+                .unwrap_or_else(|| "on triggers".into()))
+        )
     } else {
         "automation off".into()
     };
@@ -115,8 +167,11 @@ pub fn print_inbox(c: &Client, st: &Style) -> Result<(), String> {
         println!("{} {e}", st.red("problem:"));
     }
     let n = b["review"].as_u64().unwrap_or(0);
-    println!("\n{} {}", st.bold("Decisions waiting"),
-             if n > 0 { st.yellow(&n.to_string()) } else { st.dim("0") });
+    println!(
+        "\n{} {}",
+        st.bold("Decisions waiting"),
+        if n > 0 { st.yellow(&n.to_string()) } else { st.dim("0") }
+    );
     if n > 0 {
         print_pending(c, st)?;
     }
@@ -124,17 +179,25 @@ pub fn print_inbox(c: &Client, st: &Style) -> Result<(), String> {
     if !reports.is_empty() {
         println!("\n{} {}", st.bold("Reports"), reports.len());
         for r in &reports {
-            println!("  {}  {}{}  {}", st.dim(s(r, "id")), s(r, "text"),
-                     r["suggested_update"].as_str().map(|f| format!(" → {f}")).unwrap_or_default(),
-                     st.dim(&format!("({})", s(r, "reporter"))));
+            println!(
+                "  {}  {}{}  {}",
+                st.dim(s(r, "id")),
+                s(r, "text"),
+                r["suggested_update"].as_str().map(|f| format!(" → {f}")).unwrap_or_default(),
+                st.dim(&format!("({})", s(r, "reporter")))
+            );
         }
     }
     let gaps = b["gaps"].as_array().cloned().unwrap_or_default();
     if !gaps.is_empty() {
         println!("\n{} {}", st.bold("Asked, nothing written down"), gaps.len());
         for g in &gaps {
-            println!("  {}  {}  {}", st.dim(s(g, "id")), s(g, "text"),
-                     st.dim(&format!("({})", s(g, "reporter"))));
+            println!(
+                "  {}  {}  {}",
+                st.dim(s(g, "id")),
+                s(g, "text"),
+                st.dim(&format!("({})", s(g, "reporter")))
+            );
         }
     }
     let stale = b["stale"].as_u64().unwrap_or(0);
@@ -145,7 +208,12 @@ pub fn print_inbox(c: &Client, st: &Style) -> Result<(), String> {
     if !auto.is_empty() {
         println!("\n{} {}", st.bold("Applied on its own this week"), auto.len());
         for x in auto.iter().take(8) {
-            println!("  {}  {} {}", st.dim(s(&x["unit"], "id")), st.green(s(x, "op")), s(&x["unit"], "title"));
+            println!(
+                "  {}  {} {}",
+                st.dim(s(&x["unit"], "id")),
+                st.green(s(x, "op")),
+                s(&x["unit"], "title")
+            );
         }
     }
     Ok(())
@@ -158,9 +226,13 @@ pub fn print_pending(c: &Client, st: &Style) -> Result<(), String> {
         println!("  {}", st.dim("nothing waiting"));
     }
     for p in items {
-        println!("  {} {} {}  {}", st.bold(&format!("#{}", p["n"])),
-                 st.yellow(op_word(s(&p, "op"))), s(&p, "title"),
-                 st.dim(&format!("{} · {}", s(&p, "source"), s(&p, "id"))));
+        println!(
+            "  {} {} {}  {}",
+            st.bold(&format!("#{}", p["n"])),
+            st.yellow(op_word(s(&p, "op"))),
+            s(&p, "title"),
+            st.dim(&format!("{} · {}", s(&p, "source"), s(&p, "id")))
+        );
     }
     Ok(())
 }
@@ -168,8 +240,12 @@ pub fn print_pending(c: &Client, st: &Style) -> Result<(), String> {
 pub fn print_change(c: &Client, st: &Style, refn: &str) -> Result<Value, String> {
     let d = c.get_json(&format!("/api/pending/{refn}"), &[])?;
     let p = &d["proposed"];
-    println!("{} {}  {}", st.yellow(op_word(s(&d, "op"))), st.bold(s(p, "title")),
-             st.dim(&format!("{} · confidence {}", s(&d, "id"), d["confidence"])));
+    println!(
+        "{} {}  {}",
+        st.yellow(op_word(s(&d, "op"))),
+        st.bold(s(p, "title")),
+        st.dim(&format!("{} · confidence {}", s(&d, "id"), d["confidence"]))
+    );
     if !s(&d, "why").is_empty() {
         println!("{}", st.dim(&format!("why held back / rationale: {}", s(&d, "why"))));
     }
@@ -181,8 +257,12 @@ pub fn print_change(c: &Client, st: &Style, refn: &str) -> Result<Value, String>
         println!("{}", s(p, "body"));
     }
     for src in p["sources"].as_array().into_iter().flatten() {
-        println!("\n{} {}{}", st.dim("evidence:"), s(src, "title"),
-                 src["author"].as_str().map(|a| format!(" — {a}")).unwrap_or_default());
+        println!(
+            "\n{} {}{}",
+            st.dim("evidence:"),
+            s(src, "title"),
+            src["author"].as_str().map(|a| format!(" — {a}")).unwrap_or_default()
+        );
         if !s(src, "quote").is_empty() {
             println!("  “{}”", s(src, "quote"));
         }
@@ -195,12 +275,23 @@ fn change_id(c: &Client, refn: &str) -> Result<(String, String), String> {
     Ok((s(&d, "id").to_string(), s(&d["proposed"], "title").to_string()))
 }
 
-pub fn decide(c: &Client, st: &Style, approve: bool, refn: &str, note: Option<&str>) -> Result<(), String> {
+pub fn decide(
+    c: &Client,
+    st: &Style,
+    approve: bool,
+    refn: &str,
+    note: Option<&str>,
+) -> Result<(), String> {
     let (id, title) = change_id(c, refn)?;
     let verb = if approve { "approve" } else { "reject" };
     let r = c.post_json(&format!("/api/changes/{id}/{verb}"), &json!({ "note": note }))?;
-    println!("{} {} '{}' ({})", st.green("✓"), if approve { "approved" } else { "rejected" },
-             title, s(&r, "status"));
+    println!(
+        "{} {} '{}' ({})",
+        st.green("✓"),
+        if approve { "approved" } else { "rejected" },
+        title,
+        s(&r, "status")
+    );
     Ok(())
 }
 
@@ -211,10 +302,15 @@ fn print_status(c: &Client, st: &Style) -> Result<(), String> {
     println!("{} {}", st.bold("buffer"), m["buffer_chunks"]);
     println!("{} {}", st.bold("review queue"), m["review_queue"]);
     if a["enabled"].as_bool().unwrap_or(false) {
-        println!("{} {} · reads every {} min · last ingest {} · last sleep {} · next nightly {}",
-                 st.bold("automation"), a["running"].as_str().unwrap_or("idle"),
-                 a["ingest_every_minutes"], s(a, "last_ingest_at"), s(a, "last_sleep_at"),
-                 s(a, "next_nightly_sleep"));
+        println!(
+            "{} {} · reads every {} min · last ingest {} · last sleep {} · next nightly {}",
+            st.bold("automation"),
+            a["running"].as_str().unwrap_or("idle"),
+            a["ingest_every_minutes"],
+            s(a, "last_ingest_at"),
+            s(a, "last_sleep_at"),
+            s(a, "next_nightly_sleep")
+        );
         if let Some(e) = a["last_error"].as_str() {
             println!("{} {e}", st.red("last problem:"));
         }
@@ -227,17 +323,29 @@ fn print_status(c: &Client, st: &Style) -> Result<(), String> {
 fn print_agents(c: &Client, st: &Style) -> Result<(), String> {
     let d = c.get_json("/api/agents", &[])?;
     for r in d["callers"].as_array().into_iter().flatten() {
-        println!("  {:<20} calls {:>4}  questions {:>3} (answered {:>3})  reports {:>2}  last {}",
-                 s(r, "name"), r["calls"], r["questions"], r["answered"], r["flags"],
-                 st.dim(s(r, "last_seen")));
+        println!(
+            "  {:<20} calls {:>4}  questions {:>3} (answered {:>3})  reports {:>2}  last {}",
+            s(r, "name"),
+            r["calls"],
+            r["questions"],
+            r["answered"],
+            r["flags"],
+            st.dim(s(r, "last_seen"))
+        );
     }
     let keys = d["keys"].as_array().cloned().unwrap_or_default();
     if !keys.is_empty() {
         println!("\n{}", st.bold("keys"));
         for k in keys {
-            println!("  {:<20} reads {}  {}", s(&k, "name"),
-                     k["groups"].as_array().map(|g| g.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
-                     st.dim(s(&k, "source")));
+            println!(
+                "  {:<20} reads {}  {}",
+                s(&k, "name"),
+                k["groups"]
+                    .as_array()
+                    .map(|g| g.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                    .unwrap_or_default(),
+                st.dim(s(&k, "source"))
+            );
         }
     }
     Ok(())
@@ -274,19 +382,33 @@ fn slash(c: &Client, st: &Style, base: &str, line: &str) -> Result<bool, String>
     let rest = parts.next().unwrap_or("").trim();
     let (first, tail) = rest.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((rest, ""));
     let note = if tail.is_empty() { None } else { Some(tail) };
-    let need = |what: &str| if first.is_empty() { Err(format!("{cmd} needs {what}")) } else { Ok(()) };
+    let need =
+        |what: &str| if first.is_empty() { Err(format!("{cmd} needs {what}")) } else { Ok(()) };
     match cmd {
         "/quit" | "/exit" | "/q" => return Ok(false),
         "/help" | "/?" => println!("{HELP}"),
         "/inbox" => print_inbox(c, st)?,
         "/review" | "/pending" => print_pending(c, st)?,
-        "/show" => { need("a change number or id")?; print_change(c, st, first)?; }
-        "/approve" => { need("a change number or id")?; decide(c, st, true, first, note)?; }
-        "/reject" => { need("a change number or id")?; decide(c, st, false, first, note)?; }
+        "/show" => {
+            need("a change number or id")?;
+            print_change(c, st, first)?;
+        }
+        "/approve" => {
+            need("a change number or id")?;
+            decide(c, st, true, first, note)?;
+        }
+        "/reject" => {
+            need("a change number or id")?;
+            decide(c, st, false, first, note)?;
+        }
         "/retire" => {
             need("a unit id")?;
             let r = c.post_json(&format!("/api/units/{first}/retire"), &json!({ "note": note }))?;
-            println!("{} {}", st.green("✓"), if s(&r, "status") == "applied" { "retired" } else { "sent for review" });
+            println!(
+                "{} {}",
+                st.green("✓"),
+                if s(&r, "status") == "applied" { "retired" } else { "sent for review" }
+            );
         }
         "/confirm" | "/verify" => {
             need("a unit id")?;
@@ -308,20 +430,38 @@ fn slash(c: &Client, st: &Style, base: &str, line: &str) -> Result<bool, String>
         }
         "/search" => {
             need("words to search for")?;
-            for h in c.get_json("/api/search", &[("q", rest), ("k", "8")])?.as_array().into_iter().flatten() {
-                println!("  {}  {}  {}", st.dim(s(h, "id")), s(h, "title"),
-                         st.dim(&s(h, "body").chars().take(80).collect::<String>()));
+            for h in c
+                .get_json("/api/search", &[("q", rest), ("k", "8")])?
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                println!(
+                    "  {}  {}  {}",
+                    st.dim(s(h, "id")),
+                    s(h, "title"),
+                    st.dim(&s(h, "body").chars().take(80).collect::<String>())
+                );
             }
         }
         "/status" => print_status(c, st)?,
         "/agents" | "/keys" => print_agents(c, st)?,
         "/issue" => {
             need("a key name")?;
-            let groups: Vec<&str> = if tail.is_empty() { vec!["everyone"] } else { tail.split(',').map(str::trim).collect() };
+            let groups: Vec<&str> = if tail.is_empty() {
+                vec!["everyone"]
+            } else {
+                tail.split(',').map(str::trim).collect()
+            };
             let r = c.post_json("/api/keys", &json!({ "name": first, "groups": groups }))?;
-            println!("{} key for {} (reads {}):\n\n  {}\n\n{}", st.green("✓"), s(&r, "name"),
-                     r["groups"], st.bold(s(&r, "key")),
-                     st.dim("shown once — next: distill-agent connect <platform> --key <key>"));
+            println!(
+                "{} key for {} (reads {}):\n\n  {}\n\n{}",
+                st.green("✓"),
+                s(&r, "name"),
+                r["groups"],
+                st.bold(s(&r, "key")),
+                st.dim("shown once — next: distill-agent connect <platform> --key <key>")
+            );
         }
         "/revoke" => {
             need("a key name")?;
@@ -332,7 +472,10 @@ fn slash(c: &Client, st: &Style, base: &str, line: &str) -> Result<bool, String>
             let r = c.post_json(&format!("/api{cmd}"), &json!({}))?;
             println!("{} {}", st.green("✓"), s(&r, "status"));
         }
-        "/web" => { open_web(base); println!("opening {base}"); }
+        "/web" => {
+            open_web(base);
+            println!("opening {base}");
+        }
         other => return Err(format!("unknown command {other}; /help lists them")),
     }
     Ok(true)
@@ -342,7 +485,8 @@ fn ask_yes(prompt: &str) -> bool {
     print!("{prompt}");
     let _ = io::stdout().flush();
     let mut line = String::new();
-    io::stdin().lock().read_line(&mut line).is_ok() && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
+    io::stdin().lock().read_line(&mut line).is_ok()
+        && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 fn agent_turn(c: &Client, st: &Style, history: &mut Vec<Value>, text: &str) -> Result<(), String> {
@@ -354,15 +498,24 @@ fn agent_turn(c: &Client, st: &Style, history: &mut Vec<Value>, text: &str) -> R
     let r = r?;
     let reply = s(&r, "reply").to_string();
     for step in r["steps"].as_array().into_iter().flatten() {
-        println!("{}", st.dim(&format!("· {} {}", s(step, "tool"),
-                                        if step["ok"].as_bool().unwrap_or(false) { "" } else { "(failed)" })));
+        println!(
+            "{}",
+            st.dim(&format!(
+                "· {} {}",
+                s(step, "tool"),
+                if step["ok"].as_bool().unwrap_or(false) { "" } else { "(failed)" }
+            ))
+        );
     }
     println!("{reply}");
     history.push(json!({ "role": "assistant", "content": reply }));
     if let Some(p) = r.get("proposal").filter(|p| !p.is_null()) {
         let summary = s(p, "summary");
         if ask_yes(&format!("{} {}. Do it? [y/N] ", st.yellow("→"), summary)) {
-            let done = c.post_json("/api/assistant/execute", &json!({ "tool": p["tool"], "args": p["args"] }))?;
+            let done = c.post_json(
+                "/api/assistant/execute",
+                &json!({ "tool": p["tool"], "args": p["args"] }),
+            )?;
             println!("{} done", st.green("✓"));
             history.push(json!({ "role": "user", "content": format!("(confirmed and done: {summary}; result: {})", done["result"]) }));
         } else {
@@ -385,9 +538,17 @@ pub fn run(c: &Client, base: &str) -> i32 {
             return 1;
         }
     };
-    println!("{} {} {}", st.bold("distill"), s(&me, "org"),
-             st.dim(&format!("· {} as {}{} · /help", base, s(&me, "name"),
-                             if me["reviewer"].as_bool().unwrap_or(false) { " (reviewer)" } else { "" })));
+    println!(
+        "{} {} {}",
+        st.bold("distill"),
+        s(&me, "org"),
+        st.dim(&format!(
+            "· {} as {}{} · /help",
+            base,
+            s(&me, "name"),
+            if me["reviewer"].as_bool().unwrap_or(false) { " (reviewer)" } else { "" }
+        ))
+    );
     if let Err(e) = print_inbox(c, &st) {
         println!("{} {e}", st.red("!"));
     }

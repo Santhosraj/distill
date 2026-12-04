@@ -388,9 +388,17 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         status = 403 if isinstance(exc, operator.NotAllowed) else 409
         return JSONResponse(status_code=status, content={"detail": str(exc)})
 
-    @api.get("/", response_class=HTMLResponse)
-    def index_page() -> str:
+    # The web app: the Next.js build in serve/web when it is there (mounted last, below),
+    # else the single-page fallback. The fallback stays reachable at /classic either way.
+    web = resources.files("distill.serve") / "web"
+    has_web = web.is_dir() and (web / "index.html").is_file()
+
+    def classic() -> str:
         return (resources.files("distill.serve") / "static" / "index.html").read_text("utf-8")
+
+    api.get("/classic", response_class=HTMLResponse, include_in_schema=False)(classic)
+    if not has_web:
+        api.get("/", response_class=HTMLResponse, include_in_schema=False)(classic)
 
     @api.get("/api/me")
     def me(c: Caller = Depends(caller)) -> dict[str, Any]:
@@ -790,4 +798,17 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         app.index.set_meta("regression_open", None)
         return {"status": "cleared"}
 
+    if has_web:
+        from fastapi.staticfiles import StaticFiles
+
+        # Unknown API paths stay JSON 404s for agents, instead of falling through to the
+        # web app's HTML 404 page.
+        @api.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       include_in_schema=False)
+        def api_not_found(rest: str) -> None:
+            raise HTTPException(404, "Not Found")
+
+        # Last, so every API, sign-in and MCP route above wins. Pages hold no data: each one
+        # fetches from /api as the signed-in person.
+        api.mount("/", StaticFiles(directory=str(web), html=True), name="web")
     return api

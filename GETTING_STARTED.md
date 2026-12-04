@@ -103,7 +103,9 @@ For other platforms, `distill-agent connect` lists every platform, and
   questions).
 - **Correct it:** tell your agent "that's wrong, it's X". It reports the correction, and the
   next sleep proposes the fix for you to approve.
-- **Look around** in the web app at http://127.0.0.1:8780.
+- **Look around** in the web app at http://127.0.0.1:8780: the review queue with side-by-side
+  changes, every unit's trace from source to use, the knowledge graph, and who reads what.
+  Press ⌘K (Ctrl+K) anywhere to search or jump.
 
 ---
 

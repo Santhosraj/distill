@@ -55,11 +55,21 @@ def _configure_logging(verbose: bool) -> None:
     )
 
 
+def _print_version(value: bool) -> None:
+    if value:
+        from . import __version__
+
+        console.print(f"distill {__version__}")
+        raise typer.Exit()
+
+
 @cli.callback()
 def _main(
     config: Path | None = typer.Option(None, "--config", "-c",
                                        help=f"Path to {CONFIG_FILENAME} (default: search upward)."),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
+    version: bool = typer.Option(False, "--version", is_eager=True, callback=_print_version,
+                                 help="Print the version and exit."),
 ) -> None:
     _state["config"] = config
     _configure_logging(verbose)
@@ -135,8 +145,9 @@ def demo(
         _print_sleep(rep)
     finally:
         app.close()
-    console.print(f"\nTry: cd {directory}; distill review list; distill units; "
-                  "distill search --as everyone \"acquisition\"")
+    console.print(f"\nTry: cd {directory}; distill review list; distill units\n"
+                  "Permissions: distill search --as everyone \"acquisition\" finds nothing "
+                  "(it is leadership-only); --as everyone,leadership finds it.")
 
 
 @cli.command()

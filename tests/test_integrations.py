@@ -560,6 +560,17 @@ def test_init_takes_the_model_you_choose(tmp_path: Path) -> None:
     assert cfg.llm.models["strong"].model == "phi4-mini"
 
 
+def test_version_flag_prints_the_version() -> None:
+    from typer.testing import CliRunner
+
+    from distill import __version__
+    from distill.cli import cli
+
+    r = CliRunner().invoke(cli, ["--version"])
+    assert r.exit_code == 0, r.output
+    assert r.output.strip() == f"distill {__version__}"
+
+
 def test_graph_trace_and_sessions_views(keyed: App, llm: ScriptedLLM) -> None:
     h_pub = {"Authorization": "Bearer coder-key"}
     h_lead = {"Authorization": "Bearer exec-key"}

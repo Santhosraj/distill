@@ -102,7 +102,14 @@ fn run(args: &[&str], stdin: Option<&str>) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", args[0]))?;
+        .map_err(|e| match (e.kind(), args[0]) {
+            (std::io::ErrorKind::NotFound, "claude") => "Claude Code's `claude` command is not \
+                on your PATH. Install Claude Code first, or leave out --install to print the \
+                setup instead."
+                .to_string(),
+            (std::io::ErrorKind::NotFound, cmd) => format!("`{cmd}` is not on your PATH"),
+            _ => format!("cannot run {}: {e}", args[0]),
+        })?;
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         pipe.write_all(input.as_bytes()).map_err(|e| e.to_string())?;
     }
@@ -369,5 +376,11 @@ mod tests {
         assert!(PLUGIN_FILES.iter().any(|(p, _)| p.ends_with("commands/review.md")));
         assert_eq!(manifest["name"], "distill-key");
         assert!(manifest["userConfig"]["key"]["sensitive"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn a_missing_command_says_so() {
+        let err = run(&["distill-no-such-command"], None).unwrap_err();
+        assert_eq!(err, "`distill-no-such-command` is not on your PATH");
     }
 }

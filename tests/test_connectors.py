@@ -83,19 +83,37 @@ def test_folder_front_matter_and_formats(tmp_path: Path) -> None:
     assert meta == {}
 
 
-def _github_transport(tree_sha: str, files: dict[str, str]) -> httpx.MockTransport:
+def _github_transport(tree_sha: str, files: dict[str, str], *, calls: list[str] | None = None,
+                      limit_after: int | None = None) -> httpx.MockTransport:
+    """A fake GitHub. Blob SHAs follow the content, as in git. ``calls`` records request paths;
+    ``limit_after`` answers like GitHub's rate limit once that many requests were served."""
+    served = [0]
+
     def handler(request: httpx.Request) -> httpx.Response:
         p = request.url.path
+        if limit_after is not None and served[0] >= limit_after:
+            return httpx.Response(403, headers={"x-ratelimit-remaining": "0",
+                                                "x-ratelimit-reset": "1798000000"},
+                                  json={"message": "API rate limit exceeded"})
+        served[0] += 1
+        if calls is not None:
+            calls.append(p)
         if p == "/repos/acme/app":
             return httpx.Response(200, json={"default_branch": "main",
                                              "pushed_at": "2026-05-01T00:00:00Z"})
         if p == "/repos/acme/app/git/trees/main":
             return httpx.Response(200, json={"sha": tree_sha, "tree": [
-                {"type": "blob", "path": f, "sha": f"sha-{f}"} for f in files]})
+                {"type": "blob", "path": f, "sha": f"sha-{f}-{len(t)}"} for f, t in files.items()]})
         if p.startswith("/repos/acme/app/git/blobs/sha-"):
-            f = p.removeprefix("/repos/acme/app/git/blobs/sha-")
+            f = p.removeprefix("/repos/acme/app/git/blobs/sha-").rsplit("-", 1)[0]
             return httpx.Response(200, json={"content": base64.b64encode(files[f].encode())
                                              .decode()})
+        if p == "/repos/acme/app/commits":
+            path = request.url.params["path"]
+            return httpx.Response(200, json=[{
+                "author": {"login": "dev-" + path.split("/")[-1].split(".")[0]},
+                "commit": {"author": {"name": "Dev",
+                                      "date": f"2025-03-0{1 + len(path) % 9}T00:00:00Z"}}}])
         if p == "/repos/acme/app/issues":
             items: list[dict[str, Any]] = []
             if request.url.params.get("page") == "1":
@@ -113,34 +131,82 @@ def _github_transport(tree_sha: str, files: dict[str, str]) -> httpx.MockTranspo
     return httpx.MockTransport(handler)
 
 
-def test_github_incremental(tmp_path: Path) -> None:
+def _gh(tree_sha: str, files: dict[str, str], **kw: Any) -> GitHubConnector:
     src = SourceConfig(name="gh", type="github", options={"repos": ["acme/app"]})
+    return GitHubConnector(src, client=httpx.Client(
+        transport=_github_transport(tree_sha, files, **kw), base_url="https://api.github.com"))
+
+
+def test_github_incremental(tmp_path: Path) -> None:
     files = {"README.md": "# App\nRuns in eu-west-1.", "docs/ops.md": "Ops guide",
              "src/main.py": "print()"}
-    client = httpx.Client(transport=_github_transport("t1", files),
-                          base_url="https://api.github.com")
-    conn = GitHubConnector(src, client=client)
-    res = conn.sync(None)
+    res = _gh("t1", files).sync(None)
     docs = list(res.documents)
     uris = {d.uri for d in docs}
     assert "https://github.com/acme/app/blob/main/README.md" in uris
     assert not any(u.endswith("main.py") for u in uris)
     pr = next(d for d in docs if "/pull/7" in d.uri)
     assert "[closed (merged)]" in pr.text and "bo (2026-04-02): Agreed, merged." in pr.text
+    # Docs are dated and attributed by their last commit, not by the latest push.
+    readme = next(d for d in docs if d.uri.endswith("README.md"))
+    assert readme.author == "dev-README" and readme.updated_at is not None
+    assert readme.updated_at.year == 2025
     cursor = res.next_cursor()
-    assert cursor is not None
+    assert cursor is not None and res.notes == []
 
     # Same tree: no file re-reads. A changed tree that dropped a file reports it deleted.
     del files["docs/ops.md"]
-    client2 = httpx.Client(transport=_github_transport("t2", files),
-                           base_url="https://api.github.com")
-    res2 = GitHubConnector(src, client=client2).sync(cursor)
-    list(res2.documents)
+    res2 = _gh("t2", files).sync(cursor)
+    assert not [d for d in res2.documents if "/blob/" in d.uri]
     assert res2.deleted_uris == ["https://github.com/acme/app/blob/main/docs/ops.md"]
-    res3 = GitHubConnector(src, client=httpx.Client(
-        transport=_github_transport("t2", files), base_url="https://api.github.com")
-    ).sync(res2.next_cursor())
+    calls: list[str] = []
+    res3 = _gh("t2", files, calls=calls).sync(res2.next_cursor())
     assert not [d for d in res3.documents if "/blob/" in d.uri]
+    assert not [c for c in calls if "/blobs/" in c or "/commits" in c]
+
+
+def test_github_rereads_only_changed_files() -> None:
+    files = {f"docs/{n}.md": f"page {n}" for n in "abcd"}
+    res = _gh("t1", files).sync(None)
+    list(res.documents)
+    # A push that changes one doc (and so the tree) reads that one file, not all four.
+    files["docs/b.md"] = "page b, revised"
+    calls: list[str] = []
+    res2 = _gh("t2", files, calls=calls).sync(res.next_cursor())
+    changed = [d.uri for d in res2.documents if "/blob/" in d.uri]
+    assert changed == ["https://github.com/acme/app/blob/main/docs/b.md"]
+    assert len([c for c in calls if "/blobs/" in c]) == 1
+
+
+def test_github_resumes_after_rate_limit() -> None:
+    files = {f"docs/{n}.md": f"page {n}" for n in "abcdef"}
+    # repo + tree + three files (blob + commit each), then GitHub says no.
+    res = _gh("t1", files, limit_after=8).sync(None)
+    first = [d.uri for d in res.documents]
+    assert len(first) == 3
+    assert res.notes and "rate limit" in res.notes[0] and "3 files" in res.notes[0]
+    assert "token" in res.notes[0]
+    # The next run reads only the three it missed, then the issues.
+    calls: list[str] = []
+    res2 = _gh("t1", files, calls=calls).sync(res.next_cursor())
+    rest = [d.uri.rsplit("/", 1)[1] for d in res2.documents if "/blob/" in d.uri]
+    assert sorted(rest) == ["d.md", "e.md", "f.md"] and res2.notes == []
+    assert len([c for c in calls if "/blobs/" in c]) == 3
+    # Now complete: same tree, nothing left to read.
+    res3 = _gh("t1", files).sync(res2.next_cursor())
+    assert not [d for d in res3.documents if "/blob/" in d.uri]
+
+
+def test_github_old_cursor_still_works() -> None:
+    files = {"README.md": "x", "docs/gone.md": "y"}
+    old = json.dumps({"acme/app": {"tree_sha": "t0", "files": ["README.md", "docs/gone.md",
+                                                                "docs/older.md"],
+                                   "branch": "main", "since": "2026-04-05T00:00:00+00:00"}})
+    res = _gh("t1", files).sync(old)
+    assert sorted(d.uri.rsplit("/", 1)[1] for d in res.documents if "/blob/" in d.uri) == [
+        "README.md", "gone.md"]
+    assert res.deleted_uris == ["https://github.com/acme/app/blob/main/docs/older.md"]
+    assert "blobs" in json.loads(res.next_cursor() or "{}")["acme/app"]
 
 
 def test_slackbot_helpers() -> None:

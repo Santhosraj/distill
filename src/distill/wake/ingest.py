@@ -34,6 +34,7 @@ class IngestStats:
     chunks: int = 0
     redactions: int = 0
     errors: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 def ingest_document(app: App, doc: RawDocument, st: IngestStats) -> None:
@@ -104,5 +105,6 @@ def _sync_source(app: App, src: SourceConfig, st: IngestStats) -> None:
         if gone:
             app.index.mark_deleted(gone)
             st.deleted += 1
+    st.notes.extend(result.notes)
     app.index.set_cursor(src.name, result.next_cursor())
-    log.info("ingested", **{k: v for k, v in st.__dict__.items() if k != "errors"})
+    log.info("ingested", **{k: v for k, v in st.__dict__.items() if k not in ("errors", "notes")})

@@ -205,10 +205,14 @@ def ingest_cmd(source: list[str] = typer.Option(None, "--source", "-s",
 
     with _app() as app, factory_lock(app, "ingest (command line)"):
         t = Table("source", "seen", "new/changed", "unchanged", "deleted", "chunks", "redacted")
-        for st in ingest(app, source or None):
+        stats = ingest(app, source or None)
+        for st in stats:
             t.add_row(st.source, str(st.seen), str(st.new_or_changed), str(st.unchanged),
                       str(st.deleted), str(st.chunks), str(st.redactions))
         console.print(t)
+        for st in stats:
+            for note in st.notes:
+                console.print(f"[yellow]{st.source}:[/] {note}")
         pending = app.index.count_chunks().get("pending", 0)
         console.print(f"{pending} chunks waiting in the buffer for the next "
                       "[bold]distill sleep[/].")

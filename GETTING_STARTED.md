@@ -184,11 +184,17 @@ from several sources is readable only by groups allowed by all of them.
 ```yaml
 sources:
   - {name: handbook, type: folder, path: /data/handbook, acl: [staff]}
-  - {name: eng, type: github, options: {repos: [example/platform]}, acl: [staff]}
+  - {name: eng, type: github, options: {repos: [example/platform], token_env: GITHUB_TOKEN},
+     acl: [staff]}
   - {name: wiki, type: confluence, options: {base_url: "https://example.atlassian.net/wiki"},
      acl: [staff]}
   - {name: leadership, type: folder, path: /data/leadership, acl: [leadership]}
 ```
+
+For GitHub, create a fine-grained personal access token limited to those repositories, with
+read-only access to *Contents*, *Issues* and *Pull requests*, and put it in the environment
+as `GITHUB_TOKEN`. Public repositories work without one, at 60 requests an hour. A large first
+sync then finishes over several hours.
 
 Slack (export), Notion, Google Drive and agent session transcripts are also supported. See
 the README for each source's options.

@@ -39,6 +39,23 @@ Three principles:
                     one Markdown file per unit                 7 prune        archive what lost its sources
 ```
 
+### What it looks like
+
+From the built-in Acme demo (`distill demo acme`), a made-up company's docs and Slack.
+
+An agent, or a person at the terminal, asks and gets an answer that cites the unit it came
+from. This one ran on `qwen3:4b` on a laptop GPU with 4 GB, which is why it took a minute.
+
+![distill ask answering how to deploy the billing service, citing engineering/deploy.md](docs/images/ask.svg)
+
+| Overview: what needs a person, and what the factory did on its own | Review: a contradiction held for a person, with the evidence |
+|---|---|
+| ![Overview page](docs/images/overview.png) | ![Review page](docs/images/review.png) |
+
+A unit: its text, the sources it quotes, who owns it, when it must be re-confirmed, who
+can read it, and which agents used it.
+
+![A knowledge unit page](docs/images/unit.png)
 
 **New here? [GETTING_STARTED.md](GETTING_STARTED.md)** walks through setting distill up for yourself or for an organization, from cloning to your agents using it.
 

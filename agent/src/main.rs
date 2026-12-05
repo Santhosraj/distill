@@ -66,6 +66,9 @@ enum Cmd {
     /// Sign in to the factory (opens your browser; no key needed) -- or, with --key, check
     /// and remember a key instead.
     Login {
+        /// The factory's URL (the same as --url).
+        #[arg(value_name = "URL")]
+        factory: Option<String>,
         /// Print the sign-in link instead of opening a browser (SSH, headless).
         #[arg(long)]
         no_browser: bool,
@@ -145,8 +148,28 @@ fn print_answer(a: &Value) {
     }
 }
 
+/// `distill-agent login <url>` means the same as `distill-agent login --url <url>`.
+fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Cli, String> {
+    let mut cli = Cli::parse_from(args);
+    if let Some(Cmd::Login { factory: Some(u), .. }) = &cli.cmd {
+        match &cli.url {
+            Some(flag) if flag != u => {
+                return Err(format!("two different URLs: {u} and --url {flag}"));
+            }
+            _ => cli.url = Some(u.clone()),
+        }
+    }
+    Ok(cli)
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match parse(std::env::args()) {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("distill-agent: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let settings = config::resolve(cli.url.clone(), cli.key.clone());
     let client = api::Client::new(&settings);
     let st = console::Style::detect();
@@ -159,7 +182,7 @@ fn main() -> ExitCode {
         Cmd::Reject { change, note } => console::decide(&client, &st, false, &change, note.as_deref()),
         Cmd::Mcp => return ExitCode::from(mcp::serve(&client) as u8),
         Cmd::Hook(HookCmd::SessionEnd) => return ExitCode::from(hook::session_end(&client) as u8),
-        Cmd::Login { no_browser } => (|| {
+        Cmd::Login { no_browser, .. } => (|| {
             let path = if let Some(key) = cli.key.as_deref() {
                 client.get_json("/api/me", &[])?;
                 config::save_key(&settings.url, key)?
@@ -234,5 +257,24 @@ fn main() -> ExitCode {
             eprintln!("distill-agent: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn login_takes_the_url_as_an_argument_or_a_flag() {
+        let url = |a: &[&str]| parse(args(a)).unwrap().url;
+        let factory = Some("http://127.0.0.1:8780".to_string());
+        assert_eq!(url(&["distill-agent", "login", "http://127.0.0.1:8780"]), factory);
+        assert_eq!(url(&["distill-agent", "login", "--url", "http://127.0.0.1:8780"]), factory);
+        assert_eq!(url(&["distill-agent", "login"]), None);
+        assert!(parse(args(&["distill-agent", "login", "http://a", "--url", "http://b"])).is_err());
     }
 }

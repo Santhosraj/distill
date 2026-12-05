@@ -51,7 +51,7 @@ function Keys({ keys }: { keys: Key[] }) {
         <Button type="submit"><Plus />Issue key</Button>
       </form>
       {secret && (
-        <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="mb-4 rounded-2xl border border-lime/50 bg-lime/10 p-4">
+        <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="mb-4 rounded-lg border border-lime/50 bg-lime/10 p-4">
           <div className="text-sm font-medium">Key for {secret.name} — copy it now, it won&apos;t be shown again.</div>
           <div className="mt-2 flex items-center gap-2">
             <code className="flex-1 truncate rounded-lg bg-card px-3 py-2 font-mono text-xs">{secret.key}</code>
@@ -60,7 +60,7 @@ function Keys({ keys }: { keys: Key[] }) {
         </motion.div>
       )}
       {keys.length === 0 ? <Empty>No keys issued.</Empty> : (
-        <ul className="divide-y rounded-2xl border bg-card">
+        <ul className="divide-y rounded-lg border bg-card">
           {keys.map((k) => (
             <li key={k.name} className="flex items-center gap-3 px-4 py-3">
               <KeyRound className="size-4 text-muted-foreground" />
@@ -87,9 +87,9 @@ export default function AgentsPage() {
 
   return (
     <>
-      <PageHead eyebrow="Agents" title="Who reads the knowledge"
+      <PageHead eyebrow="Agents" title="Agents"
         lede="Every agent and person that used the factory in the last 30 days: how much, and how often they left without an answer.">
-        <Link href="/connect/" className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-foreground px-4 text-sm font-medium text-background">Connect another agent</Link>
+        <Link href="/connect/" className="mt-3 inline-flex h-8 items-center gap-2 rounded-md bg-foreground px-3 text-[13px] font-medium text-background">Connect another agent</Link>
       </PageHead>
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : callers.length === 0 ? <Empty>No one has used the factory yet.</Empty> : (
         <div className="grid gap-3 md:grid-cols-2">
@@ -97,7 +97,7 @@ export default function AgentsPage() {
             const rate = c.questions ? c.answered / c.questions : null;
             return (
               <motion.div key={c.name} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}
-                className="rounded-2xl border bg-card p-5">
+                className="rounded-lg border bg-card p-5">
                 <div className="flex items-center gap-3">
                   <span className="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-primary/20 to-teal/20"><Bot className="size-4" /></span>
                   <div className="min-w-0 flex-1">

@@ -104,7 +104,7 @@ function Actions({ u, me }: { u: UnitPage; me?: Me }) {
       <AnimatePresence>
         {open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="mt-4 space-y-3 rounded-2xl border bg-muted/30 p-4">
+            <div className="mt-4 space-y-3 rounded-lg border bg-muted/30 p-4">
               {open === "edit" && (
                 <>
                   <Input value={title} onChange={(e) => setTitle(e.target.value)} className="bg-card" />
@@ -199,7 +199,7 @@ function UnitView() {
       </div>
 
       <aside className="space-y-4 lg:sticky lg:top-8 lg:self-start">
-        <div className="rounded-2xl border bg-card p-5">
+        <div className="rounded-lg border bg-card p-5">
           <Eyebrow className="mb-4">Stewardship</Eyebrow>
           <dl className="space-y-3 text-sm">
             {[
@@ -219,7 +219,7 @@ function UnitView() {
           </dl>
         </div>
         {!!trace?.usage.length && (
-          <div className="rounded-2xl border bg-card p-5">
+          <div className="rounded-lg border bg-card p-5">
             <Eyebrow className="mb-4">Used by</Eyebrow>
             <ul className="space-y-2.5">
               {trace.usage.map((x, i) => (
@@ -233,7 +233,7 @@ function UnitView() {
           </div>
         )}
         {u.commits.length > 0 && (
-          <div className="rounded-2xl border bg-card p-5">
+          <div className="rounded-lg border bg-card p-5">
             <Eyebrow className="mb-4">Git history</Eyebrow>
             <ul className="space-y-2">
               {u.commits.slice(0, 8).map((c) => (

@@ -63,7 +63,7 @@ export default function WhatsNew() {
         ))}
       </div>
       {error ? <Empty>{String(error.message)}</Empty> : data == null ? <Loading lines={8} /> : !String(data).trim() ? <Empty>Nothing new.</Empty> : (
-        <motion.article key={days} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-3xl border bg-card p-6 md:p-10">
+        <motion.article key={days} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border bg-card p-6 md:p-10">
           <Md text={String(data)} />
         </motion.article>
       )}

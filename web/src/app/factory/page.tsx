@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 function Tile({ label, value, sub, i }: { label: string; value: number | string | null | undefined; sub?: string; i: number }) {
   return (
-    <Reveal i={i} className="rounded-2xl border bg-card p-5">
+    <Reveal i={i} className="rounded-lg border bg-card p-5">
       <Eyebrow>{label}</Eyebrow>
       <div className="mt-2 text-3xl font-semibold tracking-tight">
         {typeof value === "number" ? <CountUp value={value} /> : value ?? "—"}
@@ -54,8 +54,8 @@ export default function FactoryPage() {
 
   return (
     <>
-      <PageHead eyebrow="Factory" title="The machine room" lede="What the factory has read, what it is doing now, and how the curator's model is being used.">
-        <div className="mt-5 flex flex-wrap items-center gap-2">
+      <PageHead eyebrow="System" title="Factory" lede="What the factory has read, what it is doing now, and how the curator's model is being used.">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <Pill tone={busy ? "live" : s?.auto?.enabled ? "lime" : "default"} live={!!busy}>{busy ? `${busy} running` : s?.auto?.enabled ? "automatic" : "manual"}</Pill>
           {s?.auto?.last_ingest_at && <Pill>read {ago(s.auto.last_ingest_at)}</Pill>}
           {s?.auto?.last_sleep_at && <Pill>slept {ago(s.auto.last_sleep_at)}</Pill>}
@@ -72,7 +72,7 @@ export default function FactoryPage() {
       {error ? <Empty>{String(error.message)}</Empty> : !s ? <Loading lines={8} /> : (
         <>
           {s.retention_regression_open && (
-            <Reveal className="mb-6 flex items-start gap-3 rounded-2xl border border-rose/40 bg-rose/5 p-4">
+            <Reveal className="mb-6 flex items-start gap-3 rounded-lg border border-rose/40 bg-rose/5 p-4">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose" />
               <div className="flex-1 text-sm">
                 <div className="font-medium">Retention check failed</div>
@@ -82,7 +82,7 @@ export default function FactoryPage() {
             </Reveal>
           )}
           {(s.auto?.last_error || (s.job?.last?.ok === false && s.job.last.error)) && (
-            <Reveal className="mb-6 rounded-2xl border border-amber/40 bg-amber/5 p-4 font-mono text-xs">
+            <Reveal className="mb-6 rounded-lg border border-amber/40 bg-amber/5 p-4 font-mono text-xs">
               {s.auto?.last_error ?? s.job?.last?.error}
             </Reveal>
           )}
@@ -96,18 +96,18 @@ export default function FactoryPage() {
           </div>
 
           <div className="mb-8 grid gap-3 lg:grid-cols-2">
-            <Reveal className="rounded-2xl border bg-card p-6">
+            <Reveal className="rounded-lg border bg-card p-6">
               <Eyebrow className="mb-4">Passages</Eyebrow>
               <Split data={s.buffer_chunks} colors={{ pending: "var(--primary)", consolidated: "var(--lime)", retired: "var(--muted-foreground)" }} />
             </Reveal>
-            <Reveal i={1} className="rounded-2xl border bg-card p-6">
+            <Reveal i={1} className="rounded-lg border bg-card p-6">
               <Eyebrow className="mb-4">Knowledge</Eyebrow>
               <Split data={s.units_by_status} colors={{ active: "var(--lime)", draft: "var(--primary)", superseded: "var(--amber)", archived: "var(--muted-foreground)" }} />
             </Reveal>
           </div>
 
           <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr]">
-            <Reveal className="rounded-2xl border bg-card p-6">
+            <Reveal className="rounded-lg border bg-card p-6">
               <Eyebrow className="mb-4">Model use, by stage</Eyebrow>
               {s.llm_usage.length === 0 ? <p className="text-sm text-muted-foreground">No model calls yet.</p> : (
                 <ul className="space-y-3">
@@ -127,7 +127,7 @@ export default function FactoryPage() {
                 </ul>
               )}
             </Reveal>
-            <Reveal i={1} className="rounded-2xl border bg-card p-6">
+            <Reveal i={1} className="rounded-lg border bg-card p-6">
               <Eyebrow className="mb-4">Recent sleeps</Eyebrow>
               {s.recent_runs.length === 0 ? <p className="text-sm text-muted-foreground">The curator hasn&apos;t slept yet.</p> : (
                 <ul className="space-y-2">

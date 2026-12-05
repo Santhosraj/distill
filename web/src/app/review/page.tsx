@@ -42,7 +42,7 @@ function Detail({ id, reviewer, onDone, nav }: {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
 
   if (error) return <Empty>{String(error.message)}</Empty>;
-  if (!c) return <div className="rounded-3xl border bg-card p-8"><Loading lines={6} /></div>;
+  if (!c) return <div className="rounded-xl border bg-card p-8"><Loading lines={6} /></div>;
 
   const current = c.current[0];
   const decide = async (what: "approve" | "reject") => {
@@ -61,7 +61,7 @@ function Detail({ id, reviewer, onDone, nav }: {
 
   return (
     <motion.article key={c.id} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3 }}
-      className="overflow-hidden rounded-3xl border bg-card">
+      className="overflow-hidden rounded-xl border bg-card">
       <header className="border-b bg-muted/30 p-6">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <Op op={c.op} />
@@ -146,11 +146,11 @@ function Review() {
 
   return (
     <>
-      <PageHead eyebrow="Review" title={<>Decide what becomes <span className="text-gradient">true</span></>}
+      <PageHead eyebrow="Work" title="Review"
         lede="The curator applies safe changes itself. These are the ones that replace, contradict or retire what people rely on, so a person signs off." />
       {error ? <Empty>{String(error.message)}</Empty> : !items ? <Loading lines={5} /> : items.length === 0 ? (
         <motion.div initial={{ scale: 0.96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
-          className="grid place-items-center rounded-3xl border bg-card py-20 text-center">
+          className="grid place-items-center rounded-xl border bg-card py-20 text-center">
           <div className="mb-4 grid size-14 place-items-center rounded-full bg-lime/30"><Check className="size-6" /></div>
           <div className="text-xl font-semibold">All caught up</div>
           <p className="mt-1 text-sm text-muted-foreground">Nothing is waiting for a decision.</p>

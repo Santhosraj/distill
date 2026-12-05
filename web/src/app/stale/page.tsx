@@ -8,7 +8,7 @@ export default function Stale() {
   const { data, error } = useApi<(Unit & { overdue_days: number })[]>("/api/stale");
   return (
     <>
-      <PageHead eyebrow="Oversee" title="Needs re-confirming"
+      <PageHead eyebrow="Work" title="Re-confirm"
         lede="Knowledge past its review date. Its owner (or a reviewer) opens it and confirms it is still true, corrects it, or retires it." />
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : data.length === 0 ? <Empty>Everything is within its review date.</Empty> : (
         <UnitList units={data.map(summarize)}

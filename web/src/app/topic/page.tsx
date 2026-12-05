@@ -27,7 +27,7 @@ function Topic() {
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : (
         <>
           {data.brief && (
-            <Reveal className="relative mb-10 overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/[0.07] via-card to-teal/[0.06] p-6 md:p-8">
+            <Reveal className="relative mb-10 overflow-hidden rounded-xl border border-primary/30 bg-gradient-to-br from-primary/[0.07] via-card to-teal/[0.06] p-6 md:p-8">
               <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
                 <Sparkles className="size-3.5" />Brief, written overnight
               </div>

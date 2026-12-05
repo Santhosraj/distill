@@ -31,17 +31,17 @@ export default function ConnectPage() {
 
   return (
     <>
-      <PageHead eyebrow="Agents" title={<>Connect an <span className="text-gradient">agent</span></>}
+      <PageHead eyebrow="Agents" title="Connect"
         lede="Give Claude Code, claude.ai, Codex or any MCP client the organization's knowledge. With sign-in on, people just sign in with their account — no keys to handle.">
         {data && (
-          <div className="mt-5 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Pill tone={data.sign_in ? "lime" : "warn"}>{data.sign_in ? "sign-in on" : "keys only"}</Pill>
             <code className="rounded-full border bg-card px-3 py-0.5 font-mono text-xs">{data.url}</code>
           </div>
         )}
       </PageHead>
 
-      <Reveal className="mb-10 overflow-hidden rounded-3xl border bg-foreground p-6 text-background md:p-8">
+      <Reveal className="mb-10 overflow-hidden rounded-xl border bg-foreground p-6 text-background md:p-8">
         <div className="mb-3 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] opacity-70"><Terminal className="size-3.5" />Fastest: from the terminal</div>
         <div className="space-y-2 font-mono text-sm">
           {[`distill-agent login ${data?.url ?? ""}`, `distill-agent connect ${g ? CLI[g.platform] ?? "claude-code" : "claude-code"}`].map((l) => (
@@ -68,7 +68,7 @@ export default function ConnectPage() {
           <AnimatePresence mode="wait">
             {g && (
               <motion.div key={g.platform} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}
-                className="min-w-0 rounded-3xl border bg-card p-6 md:p-8">
+                className="min-w-0 rounded-xl border bg-card p-6 md:p-8">
                 <h2 className="text-2xl font-semibold tracking-tight">{g.title}</h2>
                 <p className="mt-2 text-sm text-muted-foreground">{g.summary}</p>
                 {g.steps.length > 0 && (
@@ -87,7 +87,7 @@ export default function ConnectPage() {
                       <Eyebrow>{g.file ?? g.lang}</Eyebrow>
                       <Copyable text={g.snippet} />
                     </div>
-                    <pre className="overflow-x-auto rounded-2xl border bg-muted/40 p-4 font-mono text-[12.5px] leading-relaxed">
+                    <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-4 font-mono text-[12.5px] leading-relaxed">
                       {g.snippet.split(data.placeholder).flatMap((part, i) => i === 0 ? [part] : [
                         <mark key={i} className="rounded bg-amber/25 px-1 text-foreground">{data.placeholder}</mark>, part])}
                     </pre>

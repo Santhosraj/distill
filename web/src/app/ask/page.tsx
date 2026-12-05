@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { mutate } from "swr";
 import { Loading, PageHead, Prose } from "@/components/bits";
 import { Button } from "@/components/ui/button";
-import { type Me, send, useApi } from "@/lib/api";
+import { send } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 type Citation = { n: number; kind: "brief" | "unit" | "raw"; id: string; title: string; uri: string | null };
@@ -58,7 +58,7 @@ function Bubble({ m, onDecide }: { m: Msg; onDecide: (yes: boolean) => void }) {
     return (
       <div className="flex gap-3">
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-rose/15 text-rose"><X className="size-4" /></span>
-        <div className="rounded-2xl rounded-tl-md border border-rose/30 bg-rose/5 px-4 py-3 text-sm leading-relaxed">
+        <div className="rounded-lg rounded-tl-md border border-rose/30 bg-rose/5 px-4 py-3 text-sm leading-relaxed">
           <div className="font-medium">That didn&apos;t work</div>
           <div className="mt-1 text-muted-foreground"><Prose text={m.content} /></div>
         </div>
@@ -68,7 +68,7 @@ function Bubble({ m, onDecide }: { m: Msg; onDecide: (yes: boolean) => void }) {
   if (m.role === "user") {
     return (
       <div className="flex justify-end gap-3">
-        <div className="max-w-[80%] rounded-2xl rounded-br-md bg-foreground px-4 py-2.5 text-sm text-background">{m.content}</div>
+        <div className="max-w-[80%] rounded-lg rounded-br-md bg-foreground px-4 py-2.5 text-sm text-background">{m.content}</div>
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted"><User className="size-4" /></span>
       </div>
     );
@@ -79,7 +79,7 @@ function Bubble({ m, onDecide }: { m: Msg; onDecide: (yes: boolean) => void }) {
         {m.role === "answer" ? <Sparkles className="size-4" /> : <Bot className="size-4" />}
       </span>
       <div className="min-w-0 flex-1">
-        <div className={cn("rounded-2xl rounded-tl-md border bg-card px-4 py-3 text-sm leading-relaxed",
+        <div className={cn("rounded-lg rounded-tl-md border bg-card px-4 py-3 text-sm leading-relaxed",
           m.role === "answer" && !m.out.answered && "border-amber/40")}>
           <Prose text={m.content} />
           {m.role === "answer" && <Cites cs={m.out.citations} />}
@@ -118,7 +118,6 @@ function Bubble({ m, onDecide }: { m: Msg; onDecide: (yes: boolean) => void }) {
 
 function Ask() {
   const params = useSearchParams();
-  const { data: me } = useApi<Me>("/api/me");
   const [mode, setMode] = useState<"ask" | "operate">("ask");
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -170,8 +169,8 @@ function Ask() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHead eyebrow={mode === "ask" ? "Ask" : "Operate"}
-        title={mode === "ask" ? <>Ask what <span className="text-gradient">{me?.org ?? "we"}</span> knows</> : <>Run the factory by <span className="text-gradient">talking</span></>}
+      <PageHead eyebrow="Work"
+        title={mode === "ask" ? "Ask" : "Operate"}
         lede={mode === "ask" ? "Answers come only from curated knowledge, with every claim cited. If nothing covers it, it says so — and the gap goes to the curator."
           : "The operator agent looks things up on its own. Anything that changes the factory comes back as a proposal for you to confirm."} />
 
@@ -205,7 +204,7 @@ function Ask() {
       )}
 
       <form onSubmit={onSubmit} className="sticky bottom-6 mt-6">
-        <div className="flex items-end gap-2 rounded-2xl border bg-card/90 p-2 shadow-xl shadow-primary/5 backdrop-blur-xl focus-within:border-primary/50">
+        <div className="flex items-end gap-2 rounded-lg border bg-card/90 p-2 shadow-xl shadow-primary/5 backdrop-blur-xl focus-within:border-primary/50">
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={1}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(text); } }}
             placeholder={mode === "ask" ? "Ask a question…" : "Tell the factory what to do…"}

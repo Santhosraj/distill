@@ -30,7 +30,7 @@ function Signals({ title, hint, items, icon: Icon, tone, reviewer }: {
           <AnimatePresence initial={false}>
             {items.map((s) => (
               <motion.li key={s.id} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 30 }}
-                className="group flex gap-3 rounded-2xl border bg-card p-4">
+                className="group flex gap-3 rounded-lg border bg-card p-4">
                 <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg" style={{ background: `color-mix(in oklch, ${tone} 15%, transparent)`, color: tone }}>
                   <Icon className="size-3.5" />
                 </span>
@@ -59,7 +59,7 @@ export default function InboxPage() {
   const { data, error } = useApi<Inbox>("/api/inbox", { refreshInterval: 20000 });
   return (
     <>
-      <PageHead eyebrow="Oversee" title="Reports & gaps"
+      <PageHead eyebrow="Work" title="Reports & gaps"
         lede="What agents and people reported as wrong, and what they asked that the knowledge couldn't answer. The curator works these into its next sleep; dismiss what isn't worth it." />
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : (
         <div className="grid gap-10 lg:grid-cols-2">

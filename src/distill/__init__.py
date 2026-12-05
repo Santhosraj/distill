@@ -6,4 +6,4 @@ with the gaps agents flag while working, into curated, cited, versioned knowledg
 agents and people read through MCP, REST, a web app or Slack.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"

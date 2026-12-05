@@ -1,6 +1,6 @@
 [package]
 name = "distill-agent"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Connect agents and people to a distill knowledge factory: Claude Code, Claude Desktop and any MCP client, from one small program."
 license = "MIT"

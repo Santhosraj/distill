@@ -22,9 +22,10 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           py=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
           rs=$(sed -n 's/^version = "\(.*\)"/\1/p' agent/Cargo.toml | head -1)
-          echo "tag $tag, distill $py, distill-agent $rs"
-          if [ "$py" != "$tag" ] || [ "$rs" != "$tag" ]; then
-            echo "::error::Set version = \"$tag\" in pyproject.toml and agent/Cargo.toml (and Cargo.lock) before tagging."
+          init=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/distill/__init__.py)
+          echo "tag $tag, distill $py (__version__ $init), distill-agent $rs"
+          if [ "$py" != "$tag" ] || [ "$rs" != "$tag" ] || [ "$init" != "$tag" ]; then
+            echo "::error::Set the version to $tag in pyproject.toml, src/distill/__init__.py and agent/Cargo.toml (and Cargo.lock) before tagging."
             exit 1
           fi
 

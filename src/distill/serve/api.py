@@ -31,6 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+from .. import __version__
 from ..app import App
 from ..errors import DistillError
 from ..eval.metrics import collect
@@ -345,7 +346,7 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
             if automation is not None:
                 automation.stop()
 
-    api = FastAPI(title="distill", version="0.1.0", lifespan=lifespan,
+    api = FastAPI(title="distill", version=__version__, lifespan=lifespan,
                   description="Curated organizational knowledge for agents and people. "
                               "Agents: the MCP endpoint at /mcp offers the same reads as tools.")
     if oauth is not None:

@@ -80,8 +80,8 @@ By contributing, you agree that your contribution is licensed under the project'
 
 ## Releasing (maintainers)
 
-1. Set the same version in `pyproject.toml` and `agent/Cargo.toml`, and run `cargo build` in
-   `agent/` so `Cargo.lock` follows.
+1. Set the same version in `pyproject.toml`, `src/distill/__init__.py` and
+   `agent/Cargo.toml`, and run `cargo build` in `agent/` so `Cargo.lock` follows.
 2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `.github/workflows/release.yml` checks the versions, builds `distill-agent` for Linux,
    macOS and Windows and the Python package, and publishes a GitHub release with the

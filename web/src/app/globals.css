@@ -26,6 +26,7 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-sidebar: var(--sidebar);
   --color-lime: var(--lime);
   --color-teal: var(--teal);
   --color-amber: var(--amber);
@@ -43,12 +44,13 @@
   --radius-3xl: calc(var(--radius) * 2.2);
 }
 
-/* Fresh and bold: deep ink or warm white, an electric violet, a lime signal. */
+/* A working tool: warm white or deep ink, an electric violet for action, a lime signal. */
 :root {
   --background: oklch(0.975 0.004 95);
   --foreground: oklch(0.16 0.012 285);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.16 0.012 285);
+  --sidebar: oklch(0.955 0.005 95);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.16 0.012 285);
   --primary: oklch(0.55 0.24 285);
@@ -63,7 +65,7 @@
   --border: oklch(0.9 0.006 95);
   --input: oklch(0.88 0.006 95);
   --ring: oklch(0.55 0.24 285);
-  --radius: 0.8rem;
+  --radius: 0.6rem;
   --lime: oklch(0.82 0.2 128);
   --teal: oklch(0.66 0.12 190);
   --amber: oklch(0.72 0.16 65);
@@ -80,6 +82,7 @@
   --background: oklch(0.145 0.006 285);
   --foreground: oklch(0.97 0.003 95);
   --card: oklch(0.185 0.009 285);
+  --sidebar: oklch(0.165 0.008 285);
   --card-foreground: oklch(0.97 0.003 95);
   --popover: oklch(0.2 0.01 285);
   --popover-foreground: oklch(0.97 0.003 95);

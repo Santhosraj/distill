@@ -46,7 +46,7 @@ export default function Write() {
 
   return (
     <>
-      <PageHead eyebrow="Knowledge" title="Write it down" lede="Add what you know directly. It goes through the same review as everything the curator writes, and you become its owner." />
+      <PageHead eyebrow="Knowledge" title="Write" lede="Add what you know directly. It goes through the same review as everything the curator writes, and you become its owner." />
       <form onSubmit={submit} className="grid gap-8 lg:grid-cols-[1fr_340px]">
         <div className="space-y-5">
           <div>
@@ -84,7 +84,7 @@ export default function Write() {
         </div>
         <aside className="lg:sticky lg:top-8 lg:self-start">
           <Eyebrow className="mb-2">Preview</Eyebrow>
-          <div className="rounded-2xl border bg-card p-5">
+          <div className="rounded-lg border bg-card p-5">
             <Kind kind={kind} />
             <div className="mt-2 text-lg font-semibold tracking-tight">{title || <span className="text-muted-foreground/50">Title</span>}</div>
             <div className="mt-2 text-sm leading-relaxed text-muted-foreground">{body ? <Prose text={body} /> : "Body"}</div>

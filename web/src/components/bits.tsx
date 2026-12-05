@@ -8,16 +8,15 @@ import { cn } from "@/lib/utils";
 
 export const ease = [0.2, 0.7, 0.2, 1] as const;
 
-/** Fades and lifts children in as they enter the view, one after another. */
+/** A quick fade-in when it mounts, staggered a little. A tool, not a scroll story. */
 export function Reveal({ children, i = 0, className }: { children: ReactNode; i?: number; className?: string }) {
   const calm = useReducedMotion();
   return (
     <motion.div
       className={className}
-      initial={calm ? false : { opacity: 0, y: 14 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{ duration: 0.5, ease, delay: Math.min(i, 10) * 0.05 }}
+      initial={calm ? false : { opacity: 0, y: 3 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.2, ease, delay: Math.min(i, 8) * 0.02 }}
     >
       {children}
     </motion.div>
@@ -32,7 +31,7 @@ export function CountUp({ value, suffix = "", className }: { value: number; suff
   const [shown, setShown] = useState(0);
   useEffect(() => {
     if (!seen || calm) return;
-    const c = animate(0, value, { duration: 0.9, ease, onUpdate: (v) => setShown(Math.round(v)) });
+    const c = animate(0, value, { duration: 0.45, ease, onUpdate: (v) => setShown(Math.round(v)) });
     return () => c.stop();
   }, [seen, value, calm]);
   return <span ref={ref} className={cn("tabular", className)}>{(calm ? value : shown).toLocaleString()}{suffix}</span>;
@@ -75,22 +74,23 @@ export function Op({ op }: { op: string }) {
 }
 
 export function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground", className)}>{children}</div>;
+  return <div className={cn("font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-muted-foreground", className)}>{children}</div>;
 }
 
+/** The top of every page: a compact title, a one-line explanation, and the page's controls. */
 export function PageHead({ eyebrow, title, lede, children }: { eyebrow?: string; title: ReactNode; lede?: ReactNode; children?: ReactNode }) {
   return (
-    <Reveal className="mb-8">
-      {eyebrow && <Eyebrow className="mb-3">{eyebrow}</Eyebrow>}
-      <h1 className="text-balance text-4xl font-semibold tracking-tight md:text-5xl">{title}</h1>
-      {lede && <p className="mt-3 max-w-2xl text-pretty text-base text-muted-foreground">{lede}</p>}
+    <div className="mb-6 border-b pb-4">
+      {eyebrow && <Eyebrow className="mb-1.5">{eyebrow}</Eyebrow>}
+      <h1 className="text-balance text-2xl font-semibold tracking-tight">{title}</h1>
+      {lede && <p className="mt-1 max-w-3xl text-pretty text-sm text-muted-foreground">{lede}</p>}
       {children}
-    </Reveal>
+    </div>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">{children}</div>;
+  return <div className="rounded-lg border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">{children}</div>;
 }
 
 export function Loading({ lines = 3 }: { lines?: number }) {

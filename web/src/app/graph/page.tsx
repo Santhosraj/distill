@@ -123,10 +123,10 @@ export default function Graph() {
 
   return (
     <>
-      <PageHead eyebrow="Knowledge" title={<>The <span className="text-gradient">graph</span></>}
+      <PageHead eyebrow="Knowledge" title="Graph"
         lede="Units, the topics they belong to, the sources they cite and the people behind them. Hover to see what connects; click knowledge to open it." />
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : (
-        <div className="relative overflow-hidden rounded-3xl border bg-card">
+        <div className="relative overflow-hidden rounded-xl border bg-card">
           <div className="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 p-3">
             <div className="flex items-center gap-1.5 rounded-full border bg-background/80 px-3 backdrop-blur">
               <Search className="size-3.5 text-muted-foreground" />
@@ -205,7 +205,7 @@ export default function Graph() {
           </div>
 
           {hover && (
-            <div className="pointer-events-none absolute bottom-3 left-3 max-w-sm rounded-2xl border bg-background/90 p-4 shadow-xl backdrop-blur">
+            <div className="pointer-events-none absolute bottom-3 left-3 max-w-sm rounded-lg border bg-background/90 p-4 shadow-xl backdrop-blur">
               <div className="mb-1 flex items-center gap-2">
                 {hover.type === "unit" ? <Kind kind={hover.kind ?? "fact"} /> : <span className="font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">{hover.type}</span>}
                 {hover.stale && <span className="font-mono text-[10.5px] text-amber">re-confirm</span>}

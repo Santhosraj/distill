@@ -18,34 +18,40 @@ import { cn } from "@/lib/utils";
 
 type Item = { href: string; label: string; icon: LucideIcon; count?: (i: InboxT) => number; alert?: boolean };
 
+/** Most used first: what needs a person, then asking, then browsing, agents, and the machinery. */
 export const NAV: { group: string; items: Item[] }[] = [
   {
-    group: "Oversee",
+    group: "Work",
     items: [
       { href: "/", label: "Overview", icon: Activity },
       { href: "/review/", label: "Review", icon: Scale, count: (i) => i.review, alert: true },
       { href: "/inbox/", label: "Reports & gaps", icon: Inbox, count: (i) => i.reports.length + i.gaps.length, alert: true },
       { href: "/stale/", label: "Re-confirm", icon: Clock, count: (i) => i.stale },
-      { href: "/factory/", label: "Factory", icon: Factory },
+      { href: "/ask/", label: "Ask", icon: MessageSquareText },
     ],
   },
   {
     group: "Knowledge",
     items: [
-      { href: "/ask/", label: "Ask", icon: MessageSquareText },
       { href: "/knowledge/", label: "Topics", icon: LibraryBig },
       { href: "/all/", label: "All units", icon: FileStack },
-      { href: "/graph/", label: "Graph", icon: Network },
       { href: "/new/", label: "What's new", icon: Sparkles },
+      { href: "/graph/", label: "Graph", icon: Network },
       { href: "/write/", label: "Write", icon: PenLine },
     ],
   },
   {
     group: "Agents",
     items: [
+      { href: "/connect/", label: "Connect", icon: Plug },
       { href: "/agents/", label: "Agents", icon: Bot },
       { href: "/sessions/", label: "Sessions", icon: Workflow },
-      { href: "/connect/", label: "Connect", icon: Plug },
+    ],
+  },
+  {
+    group: "System",
+    items: [
+      { href: "/factory/", label: "Factory", icon: Factory },
     ],
   },
 ];
@@ -60,14 +66,14 @@ export function isActive(path: string, href: string) {
 function Brand({ org }: { org?: string }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5 px-2">
-      <span className="relative grid size-8 place-items-center overflow-hidden rounded-xl bg-foreground text-background">
-        <svg viewBox="0 0 24 24" className="size-4.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
+      <span className="relative grid size-7 place-items-center overflow-hidden rounded-lg bg-foreground text-background">
+        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
           <path d="M4 5h16M7 10h10M10 15h4M12 19.5v.01" />
         </svg>
         <span className="absolute inset-x-0 bottom-0 h-1 bg-lime transition-all group-hover:h-1.5" />
       </span>
       <span className="leading-none">
-        <span className="block text-[15px] font-semibold tracking-tight">distill</span>
+        <span className="block text-sm font-semibold tracking-tight">distill</span>
         {org && <span className="mt-0.5 block font-mono text-[10.5px] text-muted-foreground">{org}</span>}
       </span>
     </Link>
@@ -77,10 +83,10 @@ function Brand({ org }: { org?: string }) {
 function NavList({ inbox, onGo }: { inbox?: InboxT; onGo?: () => void }) {
   const path = usePathname();
   return (
-    <nav className="space-y-6">
+    <nav className="space-y-4">
       {NAV.map((g) => (
         <div key={g.group}>
-          <div className="mb-1.5 px-3 font-mono text-[10.5px] uppercase tracking-[0.16em] text-muted-foreground/80">{g.group}</div>
+          <div className="mb-1 px-2.5 text-[11px] font-medium text-muted-foreground/70">{g.group}</div>
           <ul className="space-y-0.5">
             {g.items.map((it) => {
               const on = isActive(path, it.href);
@@ -88,11 +94,11 @@ function NavList({ inbox, onGo }: { inbox?: InboxT; onGo?: () => void }) {
               return (
                 <li key={it.href}>
                   <Link href={it.href} onClick={onGo}
-                    className={cn("relative flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm transition-colors",
-                      on ? "text-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground")}>
+                    className={cn("relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
+                      on ? "font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
                     {on && (
                       <motion.span layoutId="nav-on" transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                        className="absolute inset-0 rounded-lg bg-card shadow-sm ring-1 ring-border" />
+                        className="absolute inset-0 rounded-md bg-muted ring-1 ring-border/60" />
                     )}
                     <it.icon className={cn("relative size-4", on && "text-primary")} />
                     <span className="relative flex-1">{it.label}</span>
@@ -130,7 +136,7 @@ function ThemeToggle() {
 function Who({ me }: { me?: Me }) {
   if (!me) return null;
   return (
-    <div className="flex items-center gap-2.5 rounded-xl border bg-card/60 p-2.5">
+    <div className="flex items-center gap-2.5 rounded-md px-1.5 py-1">
       <span className="grid size-7 place-items-center rounded-full bg-gradient-to-br from-primary to-teal text-[11px] font-semibold uppercase text-white">
         {me.name.replace(/^human:/, "").slice(0, 2)}
       </span>
@@ -164,23 +170,18 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="relative min-h-dvh">
-      {/* atmosphere */}
-      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <div className="bg-dots mask-fade-b absolute inset-x-0 top-0 h-[60vh]" />
-        <div className="glow absolute -top-40 left-1/3 h-96 w-[40rem] opacity-60" />
-      </div>
 
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col gap-6 border-r bg-background/70 px-3 py-5 backdrop-blur-xl lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col gap-4 border-r bg-sidebar px-2.5 py-4 lg:flex">
         <Brand org={me?.org} />
         <button onClick={() => setPalette(true)}
-          className="mx-1 flex items-center gap-2 rounded-lg border bg-card/70 px-3 py-1.5 text-left text-sm text-muted-foreground transition hover:border-primary/40 hover:text-foreground">
+          className="flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left text-[13px] text-muted-foreground transition hover:border-primary/40 hover:text-foreground">
           <CommandIcon className="size-3.5" />
           <span className="flex-1">Search or jump…</span>
           <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">⌘K</kbd>
         </button>
         <div className="-mx-1 flex-1 overflow-y-auto px-1"><NavList inbox={inbox} /></div>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between px-1">
+        <div className="space-y-1 border-t pt-3">
+          <div className="flex items-center justify-between px-1.5">
             <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
               <CircleDot className={cn("size-3", running ? "live-dot text-primary" : inbox?.auto?.enabled ? "text-lime" : "")} />
               {running ? `${running}…` : inbox?.auto?.enabled ? "curating on its own" : "manual"}
@@ -192,7 +193,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* mobile top bar */}
-      <header className="sticky top-0 z-30 flex items-center gap-2 border-b bg-background/80 px-3 py-2 backdrop-blur-xl lg:hidden">
+      <header className="sticky top-0 z-30 flex items-center gap-2 border-b bg-sidebar px-3 py-2 lg:hidden">
         <Button variant="ghost" size="icon-sm" aria-label="Menu" onClick={() => setOpen(true)}><Menu className="size-4" /></Button>
         <Brand org={me?.org} />
         <div className="flex-1" />
@@ -207,10 +208,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      <main className="lg:pl-60">
+      <main className="lg:pl-56">
         {/* Enter-only: the router has already swapped the children, so an exit would fade the new page. */}
-        <motion.div key={path} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, ease }} className="mx-auto w-full max-w-6xl px-5 pb-24 pt-8 md:px-10 md:pt-12">
+        <motion.div key={path} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: 0.15, ease }} className="mx-auto w-full max-w-7xl px-4 pb-16 pt-5 md:px-8 md:pt-6">
           {children}
         </motion.div>
       </main>

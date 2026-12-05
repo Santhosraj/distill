@@ -12,7 +12,7 @@ export default function Sessions() {
   const { data, error } = useApi<Session[]>("/api/sessions", { refreshInterval: 30000 });
   return (
     <>
-      <PageHead eyebrow="Agents" title="Agent sessions"
+      <PageHead eyebrow="Agents" title="Sessions"
         lede="Transcripts that agent platforms handed over at the end of a session. They are never served as-is: the curator reads them on its next sleep, and anything worth keeping waits for a reviewer." />
       {error ? <Empty>{String(error.message)}</Empty> : !data ? <Loading lines={6} /> : data.length === 0 ? (
         <Empty>No sessions yet. Connect Claude Code with session sharing on, and finished sessions show up here.</Empty>
@@ -20,7 +20,7 @@ export default function Sessions() {
         <div className="space-y-3">
           {data.map((s, i) => (
             <motion.article key={s.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 12) * 0.03 }}
-              className="rounded-2xl border bg-card p-5">
+              className="rounded-lg border bg-card p-5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary"><Workflow className="size-4" /></span>
                 <div className="min-w-0 flex-1">

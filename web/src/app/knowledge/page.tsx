@@ -28,7 +28,7 @@ export default function Topics() {
           {shown.map((t, i) => (
             <motion.div key={t.topic} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 18) * 0.025 }}>
               <Link href={`/topic/?t=${encodeURIComponent(t.topic)}`}
-                className="group block h-full rounded-2xl border bg-card p-5 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5">
+                className="group block h-full rounded-lg border bg-card p-5 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5">
                 <div className="flex items-start justify-between gap-3">
                   <h3 className="text-base font-semibold tracking-tight group-hover:text-primary">{t.topic}</h3>
                   {t.has_brief && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary"><Sparkles className="size-3" />brief</span>}

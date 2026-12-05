@@ -16,7 +16,7 @@ export const summarize = (u: Unit & { overdue_days?: number }): Summary & { over
 /** Units as an editorial list: kind, title, one-line summary, owner and date. */
 export function UnitList({ units, extra }: { units: (Summary & { overdue_days?: number })[]; extra?: (u: Summary & { overdue_days?: number }) => React.ReactNode }) {
   return (
-    <ul className="divide-y overflow-hidden rounded-2xl border bg-card">
+    <ul className="divide-y overflow-hidden rounded-lg border bg-card">
       {units.map((u, i) => (
         <motion.li key={u.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: Math.min(i, 20) * 0.015 }}>
           <Link href={`/unit/?id=${u.id}`} className="group grid gap-1 px-5 py-4 transition hover:bg-muted/40 md:grid-cols-[110px_1fr_auto] md:gap-5">

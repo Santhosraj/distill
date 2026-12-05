@@ -1,5 +1,8 @@
 # distill
 
+[![CI](https://github.com/Santhosraj/distill/actions/workflows/ci.yml/badge.svg)](https://github.com/Santhosraj/distill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 An AI knowledge factory for an organization. distill reads what your organization writes —
 documents, Slack, GitHub, Notion, Confluence, Drive — and *consolidates* it into curated,
 cited, versioned, permission-aware knowledge for your **agents** to read. It runs itself:
@@ -36,6 +39,9 @@ Three principles:
                     one Markdown file per unit                 7 prune        archive what lost its sources
 ```
 
+
+**New here? [GETTING_STARTED.md](GETTING_STARTED.md)** walks through setting distill up for yourself or for an organization, from cloning to your agents using it.
+
 ## Where the ideas come from
 
 | Source | Idea | Where it lives here |
@@ -47,6 +53,7 @@ Three principles:
 ## Quick start
 
 ```bash
+git clone https://github.com/Santhosraj/distill && cd distill
 pip install -e ".[all]"            # or: pip install -e . fastembed mcp fastapi uvicorn
 
 # See the whole pipeline with no LLM server (scripted model):
@@ -187,10 +194,23 @@ Agents are the main readers. **[INTEGRATIONS.md](INTEGRATIONS.md)** is the guide
 connecting their own Claude Code, Claude Desktop, claude.ai, Cursor, VS Code, agent
 frameworks or anything that speaks HTTP. In short:
 
+People don't handle keys: they sign in with their company or personal account (Google,
+Microsoft, GitHub, any OIDC provider), and the platform keeps the token. Who may sign in, and
+what each person reads, comes from rules in `distill.yaml` (`auth:`). Organizations allow
+their domain; an individual lists themselves as owner.
+
 ```sh
-distill keys add priya-laptop --groups everyone,engineering     # or the web app's Connect page
-distill-agent connect claude-code --install --url https://distill.acme.internal --key dk_...
+curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/install.sh | sh   # Windows: install.ps1
+distill-agent connect claude-code --install --url https://distill.acme.internal
+# then in Claude Code: /mcp -> distill -> sign in.  Codex, claude.ai, Cursor, VS Code: same URL.
 ```
+
+Reviewers run the factory from the same session: `/distill:inbox`, `/distill:review`, or
+just ask ("what needs my decision?", "approve #2"). The client asks before any change.
+In a terminal, `distill-agent` opens a console with the same operations (slash commands, or
+plain words to the factory's own operator agent; every change waits for your `y`).
+
+Keys remain for scripts and headless agents (`distill keys add <name>`).
 
 `distill-agent` ([agent/](agent/)) is a ~2 MB Rust program for people's machines. It
 installs the Claude Code plugin (tools, the summary at session start, a skill, and finished
@@ -390,3 +410,16 @@ ruff check src tests && mypy src
 Layout: `wake/` (ingest, chunk, embed, scrub, ACL, injection), `connectors/`, `sleep/` (the
 seven stages), `serve/` (answer, REST + web, MCP, Slack), `store/` (SQLite index + FTS5 +
 vectors, git store), `eval/`, `train/`.
+
+The web app lives in `web/` (Next.js, Tailwind, shadcn/ui, Motion). `cd web && npm run export`
+builds it into `src/distill/serve/web`, which `distill serve` serves at `/`. The build is
+committed, so installing distill needs no Node. See [web/README.md](web/README.md) for running
+it on its own server or in development.
+
+## Contributing, security, license
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the checks CI
+runs. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a
+public issue. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+distill is released under the [MIT License](LICENSE).

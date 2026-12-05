@@ -112,6 +112,25 @@ def test_web_page_served(slept_app: App) -> None:
     c = TestClient(create_app(slept_app, no_auth=True))
     r = c.get("/")
     assert r.status_code == 200 and "<title>distill</title>" in r.text
+    # The single-page fallback stays reachable whichever UI is at "/".
+    assert c.get("/classic").status_code == 200
+
+
+def test_web_app_routes(slept_app: App) -> None:
+    from importlib import resources
+
+    if not (resources.files("distill.serve") / "web" / "index.html").is_file():
+        pytest.skip("web app not built (cd web && npm run export)")
+    c = TestClient(create_app(slept_app, no_auth=True))
+    # Every page is a static file; routes without the slash redirect to it.
+    for page in ("/review/", "/graph/", "/unit/", "/knowledge/", "/ask/"):
+        assert c.get(page).status_code == 200, page
+    assert c.get("/review", follow_redirects=False).status_code in (301, 307)
+    # The router's segment prefetches resolve (the export step writes their flat names).
+    assert c.get("/review/__next.review.__PAGE__.txt").status_code == 200
+    # The API is matched before the static mount, and unknown API paths stay JSON 404s.
+    assert c.get("/api/me").headers["content-type"].startswith("application/json")
+    assert c.get("/api/nope").json() == {"detail": "Not Found"}
 
 
 def _call(server, name: str, args: dict) -> object:  # type: ignore[no-untyped-def]

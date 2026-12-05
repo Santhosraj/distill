@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 try:  # MCP Python SDK 2.x renamed FastMCP to MCPServer; the decorator API is the same.
     from mcp.server.mcpserver import Context
@@ -25,22 +25,44 @@ try:  # MCP Python SDK 2.x renamed FastMCP to MCPServer; the decorator API is th
 except ImportError:  # pragma: no cover -- SDK 1.x
     from mcp.server.fastmcp import Context, FastMCP  # type: ignore[no-redef,attr-defined]
 
+from mcp.types import ToolAnnotations
+
+try:
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # pragma: no cover -- SDK 1.x
+    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore[no-redef,import-not-found]
+
 from ..app import App, open_app
+from ..errors import DistillError
 from ..model import ADMIN, Kind, Signal, SignalKind
 from ..people.digest import build_digest
 from ..people.experts import find_experts as find_experts_
 from ..people.lifecycle import fresh_since, is_stale, owner_of
 from ..store.search import search_chunks, search_units
 from ..wake.acl import visible
-from . import catalog
+from . import catalog, operator
 from .answer import answer
 from .context import USAGE, build_context
+
+_T = TypeVar("_T")
 
 Identity = tuple[list[str], str]
 """The groups an agent reads as, and the name its questions and flags are attributed to."""
 
 Resolver = Callable[[Mapping[str, str]], Identity]
 """Authenticates an HTTP request's headers into an identity (raises if it cannot)."""
+
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+REPORTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+CHANGES = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+UNDOES = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
+
+OPERATOR_TOOLS = frozenset({
+    "inbox", "list_pending", "show_change", "factory_status", "list_keys",
+    "approve_change", "reject_change", "retire_unit", "confirm_unit", "dismiss_report",
+    "issue_key", "revoke_key", "run_now"})
+"""Tools for running the factory. Listed only to reviewer keys; other agents never see
+them (and a call from one is refused)."""
 
 REQUEST_HEADERS: ContextVar[Mapping[str, str] | None] = ContextVar("distill_mcp_headers",
                                                                    default=None)
@@ -61,7 +83,8 @@ def _per_agent_instructions(server: FastMCP, render: Callable[[], str]) -> None:
 
 
 def build_server(app: App, read_as: Sequence[str] | None = None,
-                 name: str = "mcp-agent", *, resolve: Resolver | None = None) -> FastMCP:
+                 name: str = "mcp-agent", *, resolve: Resolver | None = None,
+                 automation: Any = None) -> FastMCP:
     """``read_as`` / ``name``: the fixed identity of a stdio agent (default groups:
     ``serve.default_groups``). ``resolve``: for HTTP, derive the identity per request from
     its headers instead -- one server, many agents, each with its own key."""
@@ -92,6 +115,30 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         except Exception:  # the connection must not fail because the summary did
             return USAGE.format(org=app.cfg.org)
 
+    def current_groups() -> list[str]:
+        headers = REQUEST_HEADERS.get()
+        if resolve is not None and headers is not None:
+            try:
+                return resolve(headers)[0]
+            except Exception:
+                return []
+        return fixed[0]
+
+    def operator_actor(ctx: Context | None, action: str) -> operator.Actor:
+        groups, me = who(ctx, action)
+        actor = operator.actor_for(app, me, groups)
+        if not actor.reviewer:
+            raise ToolError("running the factory takes a reviewer key; this key only reads "
+                            "knowledge")
+        return actor
+
+    def guarded(fn: Callable[..., _T], *args: Any) -> _T:
+        """Errors an agent should read and relay (no such change, not allowed ...)."""
+        try:
+            return fn(*args)
+        except DistillError as e:
+            raise ToolError(str(e)) from e
+
     mcp = FastMCP(
         "distill",
         instructions=USAGE.format(org=app.cfg.org),
@@ -115,7 +162,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
                                 "outdated -- check with the owner")
         return d
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def search_knowledge(query: str, k: int = 6, include_unreviewed: bool = False,
                          ctx: Context | None = None) -> list[dict[str, Any]]:
         """Search curated knowledge units. With include_unreviewed, also return recent raw
@@ -130,7 +177,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
                     for h in search_chunks(app.index, app.embedder, query, groups, k=3)]
         return out
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def ask(question: str, ctx: Context | None = None) -> dict[str, Any]:
         """Answer a question from the knowledge base, with numbered citations."""
         groups, who_ = who(ctx, "ask")
@@ -139,7 +186,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
                 "citations": [{"n": c.n, "kind": c.kind, "id": c.id, "title": c.title,
                                "uri": c.uri} for c in a.citations]}
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def get_unit(unit_id: str, ctx: Context | None = None) -> dict[str, Any]:
         """Fetch one knowledge unit by id, with its sources."""
         groups, me = who(ctx, "get_unit")
@@ -149,7 +196,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         app.index.log_hits(me, [u.id], "get")
         return unit_dict(u)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def get_brief(topic: str, ctx: Context | None = None) -> dict[str, Any]:
         """Get the precomputed briefing for a topic: a summary plus likely questions and
         answers. Cheaper than several searches when you need the lay of the land."""
@@ -161,14 +208,14 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         app.index.log_hits(me, [hits[0].unit.id], "brief")
         return unit_dict(hits[0].unit)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def list_skills(ctx: Context | None = None) -> list[dict[str, Any]]:
         """List the organization's documented procedures (how we do things)."""
         groups, _ = who(ctx, "list_skills")
         return [unit_dict(u, full=False) for u in app.index.units(kinds=[Kind.PROCEDURE.value])
                 if visible(u.acl, groups)]
 
-    @mcp.tool()
+    @mcp.tool(annotations=REPORTS)
     def flag_knowledge(what_is_wrong: str, suggested_update: str | None = None,
                        unit_id: str | None = None, source_ref: str | None = None,
                        ctx: Context | None = None) -> dict[str, str]:
@@ -182,7 +229,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         app.index.add_signal(s)
         return {"id": s.id, "status": "recorded; the curator will review it"}
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def find_experts(topic: str, k: int = 5, ctx: Context | None = None
                      ) -> list[dict[str, Any]]:
         """Who in the organization knows about this? People ranked by what they wrote, own,
@@ -192,7 +239,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         return [{"name": e.name, "roles": e.roles, "because_of": e.units[:4]}
                 for e in find_experts_(app, topic, groups, k=k)]
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def list_topics(ctx: Context | None = None) -> list[dict[str, Any]]:
         """Everything the knowledge base covers, by topic: how many units of each kind, whether
         a precomputed brief exists, and when the topic last changed. Call this first to see
@@ -200,7 +247,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         groups, _ = who(ctx, "list_topics")
         return catalog.topic_index(app, groups)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def browse_topic(topic: str, kind: str | None = None, ctx: Context | None = None
                      ) -> dict[str, Any]:
         """All knowledge on one topic (optionally one kind: fact, procedure, data_access,
@@ -209,7 +256,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         groups, _ = who(ctx, "browse_topic")
         return catalog.topic_page(app, groups, topic, kind)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def list_knowledge(kind: str | None = None, offset: int = 0, limit: int = 50,
                        ctx: Context | None = None) -> dict[str, Any]:
         """Page through every unit you may read, newest first, a summary line each. Use
@@ -217,7 +264,7 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         groups, _ = who(ctx, "list_knowledge")
         return catalog.page(app, groups, kind, offset, limit)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def get_context(ctx: Context | None = None) -> str:
         """The organization's knowledge at a glance, for you: how to use this server, the most
         used knowledge, the topics, and the questions nobody has answered yet. Most clients
@@ -225,12 +272,109 @@ def build_server(app: App, read_as: Sequence[str] | None = None,
         groups, _ = who(ctx, "get_context")
         return build_context(app, groups)
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_ONLY)
     def whats_new(days: int = 7, ctx: Context | None = None) -> str:
         """What the organization learned or changed its mind about recently, what waits for
         review and what has gone stale -- as Markdown."""
         groups, _ = who(ctx, "whats_new")
         return build_digest(app, groups, max(1, min(days, 365))).to_markdown(app.cfg.org)
+
+    # -- running the factory (reviewer keys only) -------------------------------------------
+
+    @mcp.tool(annotations=READ_ONLY)
+    def inbox(ctx: Context | None = None) -> dict[str, Any]:
+        """Everything waiting for a person: changes to decide, reports from agents and people,
+        questions nothing answered, stale knowledge, and what the factory applied on its own
+        this week. Start here when asked what needs attention."""
+        actor = operator_actor(ctx, "inbox")
+        box = operator.inbox(app, actor, automation)
+        box["pending"] = operator.pending(app, actor)
+        return box
+
+    @mcp.tool(annotations=READ_ONLY)
+    def list_pending(ctx: Context | None = None) -> list[dict[str, Any]]:
+        """Changes waiting for a decision, numbered. The number or the id works anywhere a
+        change is asked for."""
+        return guarded(operator.pending, app, operator_actor(ctx, "list_pending"))
+
+    @mcp.tool(annotations=READ_ONLY)
+    def show_change(ref: str, ctx: Context | None = None) -> dict[str, Any]:
+        """One waiting change in full: the proposed text, the current text it would replace,
+        and the evidence it rests on. Show the person the difference before they decide."""
+        return guarded(operator.show_change, app, operator_actor(ctx, "show_change"), ref)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def factory_status(ctx: Context | None = None) -> dict[str, Any]:
+        """The factory's state: automation (last and next sleep, buffer), the review queue,
+        recent sleeps and the last retention check."""
+        operator_actor(ctx, "factory_status")
+        return guarded(operator.factory_status, app, automation)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def list_keys(ctx: Context | None = None) -> list[dict[str, Any]]:
+        """Keys that can connect, and the groups each reads."""
+        return guarded(operator.list_keys, app, operator_actor(ctx, "list_keys"))
+
+    @mcp.tool(annotations=CHANGES)
+    def approve_change(ref: str, note: str | None = None, edited_body: str | None = None,
+                       ctx: Context | None = None) -> dict[str, Any]:
+        """Approve a waiting change (by number or id), optionally with corrected wording.
+        Only when the person has decided to approve it."""
+        actor = operator_actor(ctx, "approve_change")
+        return guarded(operator.approve_change, app, actor, ref, note, edited_body)
+
+    @mcp.tool(annotations=UNDOES)
+    def reject_change(ref: str, note: str | None = None,
+                      ctx: Context | None = None) -> dict[str, Any]:
+        """Reject a waiting change (by number or id), with the reason if given."""
+        return guarded(operator.reject_change, app, operator_actor(ctx, "reject_change"), ref, note)
+
+    @mcp.tool(annotations=UNDOES)
+    def retire_unit(unit_id: str, note: str | None = None,
+                    ctx: Context | None = None) -> dict[str, Any]:
+        """Take a unit out of circulation (it stays in history), e.g. something applied
+        automatically that is wrong."""
+        return guarded(operator.retire, app, operator_actor(ctx, "retire_unit"), unit_id, note)
+
+    @mcp.tool(annotations=CHANGES)
+    def confirm_unit(unit_id: str, note: str | None = None,
+                     ctx: Context | None = None) -> dict[str, Any]:
+        """Confirm a unit is still true as written (resets its review clock)."""
+        return guarded(operator.verify, app, operator_actor(ctx, "confirm_unit"), unit_id, note)
+
+    @mcp.tool(annotations=CHANGES)
+    def dismiss_report(signal_id: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Dismiss a report or an unanswered question that needs no action."""
+        return guarded(operator.dismiss, app, operator_actor(ctx, "dismiss_report"), signal_id)
+
+    @mcp.tool(annotations=CHANGES)
+    def issue_key(name: str, groups: list[str] | None = None,
+                  ctx: Context | None = None) -> dict[str, Any]:
+        """Issue a key for an agent or a person (name like cursor-priya; groups it may read,
+        default everyone). The key is in this result only: give it to the person."""
+        return guarded(operator.issue_key, app, operator_actor(ctx, "issue_key"), name, groups)
+
+    @mcp.tool(annotations=UNDOES)
+    def revoke_key(name: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Revoke a key; agents using it stop working immediately."""
+        return guarded(operator.revoke_key, app, operator_actor(ctx, "revoke_key"), name)
+
+    @mcp.tool(annotations=CHANGES)
+    def run_now(job: str, ctx: Context | None = None) -> dict[str, Any]:
+        """Run an ingest or a sleep now instead of waiting for the schedule (job: ingest or
+        sleep)."""
+        return guarded(operator.run_now, operator_actor(ctx, "run_now"), job, automation)
+
+    # Reviewer keys see the operator tools; everyone else gets the knowledge tools only.
+    list_all = mcp.list_tools
+
+    async def list_for_caller() -> Any:
+        tools = await list_all()
+        if operator.actor_for(app, "", current_groups()).reviewer:
+            return tools
+        return [t for t in tools if t.name not in OPERATOR_TOOLS]
+
+    mcp.list_tools = list_for_caller  # type: ignore[method-assign]
 
     return mcp
 

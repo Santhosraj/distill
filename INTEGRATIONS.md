@@ -4,19 +4,51 @@ distill is your organization's knowledge factory. It runs on one server, keeps t
 organization's knowledge curated and cited, and serves it to agents. This guide is for the
 people connecting their own Claude, their tools and their agents to it.
 
-Every connection uses **a key**. The key decides what that agent can read, and its questions
-and reports carry the key's name.
+People don't handle keys. With sign-in on (the normal setup), they click **Connect** in
+Claude Code, claude.ai, Codex, Cursor or VS Code and sign in with their account; the platform
+keeps and refreshes the token. What they can read follows from who they are: rules in the
+factory's `distill.yaml`, not settings on their machine.
 
-## 1. Get a key
+## 1. Turn on sign-in (whoever runs the factory)
 
-- **Web app:** open the factory (e.g. `https://distill.acme.internal`) → **Connect an agent**
-  → *Issue key*. Choose who holds it and what it may read. The key is shown **once**.
-- **Command line, on the server:**
-  `distill keys add priya-laptop --groups everyone,engineering`
-- **Revoking** takes effect immediately: the *Revoke* button, or `distill keys revoke <name>`.
+**An organization** signs in with its company accounts:
 
-Use one key per agent or laptop. Then the Agents page shows who uses what, and you can
-revoke one without breaking the others.
+```yaml
+auth:
+  sign_in:
+    - {type: google, client_id: "...apps.googleusercontent.com", client_secret_env: GOOGLE_SECRET}
+    - {type: microsoft, tenant: "<your tenant id>", client_id: "...", client_secret_env: MS_SECRET}
+  allow_domains: [acme.com]            # any Workspace / Entra account of acme.com
+  groups:
+    - {domains: [acme.com], groups: [staff]}
+    - {emails: [priya@acme.com, sam@acme.com], groups: [reviewers]}
+    - {emails: [ceo@acme.com], groups: [leadership]}
+auto:
+  public_url: https://distill.acme.internal
+```
+
+Register `https://distill.acme.internal/auth/callback` as the redirect URI in Google Cloud
+(OAuth client) or Microsoft Entra (app registration). Notes:
+
+- A personal Gmail account using an `acme.com` address is **not** let in. Google must vouch
+  that it is an acme.com Workspace account.
+- Microsoft accounts count only from the tenants you name.
+- Rules are checked again at every token refresh, so removing someone takes effect within
+  the hour.
+
+**An individual** runs a factory for themselves:
+
+```yaml
+auth:
+  sign_in: [{type: github, client_id: "...", client_secret_env: GITHUB_SECRET}]
+  owners: [me@example.org]
+```
+
+Or, on your own computer, use `sign_in: [{type: local}]`: a one-click sign-in that works only
+from that machine.
+
+**Keys** are still there for scripts and headless agents (`distill keys add <name>`, or the
+web app's Connect page). Set `auth.keys: false` to allow sign-in only.
 
 ## 2. Install `distill-agent` (people's machines)
 
@@ -25,13 +57,19 @@ platform integrations, acts as a local MCP server for apps that need one, and se
 Claude Code sessions to the curator.
 
 ```sh
-distill-agent login --url https://distill.acme.internal --key dk_...
+distill-agent login --url https://distill.acme.internal   # opens your browser to sign in
 distill-agent status                     # who the factory says you are
 distill-agent connect                    # list platforms
 ```
 
-Build it with `cargo build --release` in `agent/` (Rust 1.80+), or take the binary for your OS
-from whoever runs the factory. The Python package has the same `connect` command
+`login` uses the factory's sign-in: browser, PKCE, and a one-time local port. The token is
+kept in `~/.distill/agent.json` and refreshed automatically. `--no-browser` prints the link
+instead (for SSH). `--key dk_...` logs in with a key instead.
+
+Install it with one line (`curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/install.sh | sh`,
+or on Windows `irm https://github.com/Santhosraj/distill/releases/latest/download/install.ps1 | iex`),
+download it from [Releases](https://github.com/Santhosraj/distill/releases), or build it with
+`cargo build --release` in `agent/`. See [agent/README.md](agent/README.md#install). The Python package has the same `connect` command
 (`pip install "distill[mcp]"`, then `distill connect ...`) if you'd rather use that.
 
 ## 3. Connect your platform

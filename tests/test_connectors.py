@@ -155,3 +155,31 @@ def test_slackbot_helpers() -> None:
         Citation(1, "unit", "ku_1", "Deploy region", "https://wiki/x")])
     out = format_answer(a)
     assert "<https://wiki/x|Deploy region>" in out and "_(curated)_" in out
+
+
+def test_folder_skips_dependencies_and_honours_excludes(tmp_path: Path) -> None:
+    from distill.config import SourceConfig
+    from distill.connectors.folder import FolderConnector
+
+    for rel in ["notes.md", "team/plan.md", "team/node_modules/pkg/README.md",
+                "app/site-packages/lib/README.md", "app/dist/out.txt", "private/offer.md",
+                "team/sub/private/x.md", "img/photo.png", "app/.env.txt", "app/.env",
+                "app/secrets.md", "keys/server.key", "keys/credentials.json",
+                "team/~$plan.docx"]:
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("# Title\nSome knowledge here.", encoding="utf-8")
+    src = SourceConfig(name="d", type="folder", path=tmp_path,
+                       options={"exclude": ["private", "team/sub"]})
+    got = sorted(p.relative_to(tmp_path).as_posix() for p in FolderConnector(src)._files())
+    assert got == ["notes.md", "team/plan.md"]
+
+
+def test_secret_files_are_never_read() -> None:
+    from distill.connectors.folder import is_secret_file
+
+    for name in [".env", ".env.txt", ".ENV.local", "prod.env", "id_rsa", "server.pem",
+                 "credentials.json", "gcp-service-account-prod.json", "secrets.yaml"]:
+        assert is_secret_file(name), name
+    for name in ["environment-setup.md", "notes.txt", "key-findings.md", "README.md"]:
+        assert not is_secret_file(name), name

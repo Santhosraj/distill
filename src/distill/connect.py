@@ -53,8 +53,70 @@ def claude_desktop_config_path(platform: str = sys.platform) -> Path:
     return home / ".config/Claude/claude_desktop_config.json"
 
 
-def guides(url: str, key: str | None = None, *, distill_cmd: str = "distill"
-           ) -> dict[str, Guide]:
+def guides(url: str, key: str | None = None, *, distill_cmd: str = "distill",
+           sign_in: bool = False) -> dict[str, Guide]:
+    """Setup for every platform. With ``sign_in`` (the factory uses sign-in), the MCP
+    platforms connect with no key at all: the platform runs the sign-in and keeps the token."""
+    out = _key_guides(url, key, distill_cmd)
+    if sign_in:
+        out.update(_sign_in_guides(url))
+    return out
+
+
+def _sign_in_guides(url: str) -> dict[str, Guide]:
+    url = url.rstrip("/")
+    mcp_url = f"{url}/mcp"
+    note = ("You sign in with your account when it first connects; the platform keeps and "
+            "refreshes the token. No key.")
+    g = [
+        Guide("claude-code", "Claude Code", "plugin",
+              "The distill plugin: the knowledge as tools, the organization's summary at the "
+              "start of every session, a skill, and for reviewers the tools to run the "
+              "factory. " + note,
+              steps=[f"distill-agent connect claude-code --url {url} --install",
+                     "In Claude Code: /mcp, choose distill, sign in.",
+                     "Optional, to hand finished sessions to the curator: distill-agent login"],
+              snippet=f"distill-agent connect claude-code --url {url} --install",
+              lang="shell", installable=True),
+        Guide("claude-ai", "Claude (claude.ai)", "mcp",
+              "A custom connector; claude.ai connects from Anthropic's cloud, so the factory "
+              "must be on public HTTPS. " + note,
+              steps=["Settings > Connectors > Add custom connector", f"URL: {mcp_url}",
+                     "Then Connect, and sign in when asked."],
+              snippet=f"URL:  {mcp_url}", lang="text"),
+        Guide("codex", "Codex (CLI and IDE)", "mcp",
+              "Remote MCP server with sign-in. " + note,
+              steps=["Add the snippet to the file below and restart Codex.",
+                     "If Codex does not offer to sign in on its own, see its MCP "
+                     "authentication docs (OAuth for remote servers)."],
+              file="~/.codex/config.toml",
+              snippet=f'[mcp_servers.distill]\nurl = "{mcp_url}"', lang="toml"),
+        Guide("cursor", "Cursor", "mcp", "Streamable HTTP MCP server. " + note,
+              file="~/.cursor/mcp.json (or .cursor/mcp.json in a project)",
+              snippet=_j({"mcpServers": {"distill": {"url": mcp_url}}})),
+        Guide("vscode", "VS Code (Copilot agent mode)", "mcp",
+              "Streamable HTTP MCP server. " + note,
+              file=".vscode/mcp.json in the workspace, or your user mcp.json",
+              snippet=_j({"servers": {"distill": {"type": "http", "url": mcp_url}}})),
+        Guide("mcp", "Any MCP client", "mcp",
+              "Streamable HTTP with OAuth sign-in (discovery, dynamic registration, PKCE). "
+              + note,
+              snippet=(f"URL:  {mcp_url}\n\nstdio:  distill-agent login   (once)\n"
+                       f"        distill-agent mcp     (DISTILL_URL={url})"), lang="text"),
+        Guide("claude-desktop", "Claude Desktop", "mcp",
+              "Claude Desktop runs the distill-agent bridge locally; it uses your "
+              "distill-agent sign-in.",
+              steps=[f"distill-agent login --url {url}",
+                     f"distill-agent connect claude-desktop --url {url} --install"],
+              file=str(claude_desktop_config_path()),
+              snippet=_j({"mcpServers": {"distill": {
+                  "command": "distill-agent", "args": ["mcp"], "env": {"DISTILL_URL": url}}}}),
+              installable=True),
+    ]
+    return {x.platform: x for x in g}
+
+
+def _key_guides(url: str, key: str | None, distill_cmd: str) -> dict[str, Guide]:
     url = url.rstrip("/")
     mcp_url = f"{url}/mcp"
     k = key or KEY_PLACEHOLDER
@@ -87,6 +149,18 @@ def guides(url: str, key: str | None = None, *, distill_cmd: str = "distill"
                 "command": "distill-agent", "args": ["mcp"],
                 "env": {"DISTILL_URL": url, "DISTILL_KEY": k}}}}),
             installable=True),
+        Guide(
+            "codex", "Codex (CLI and IDE)", "mcp",
+            "The knowledge, and for reviewer keys the tools to run the factory, in Codex. Codex "
+            "loads the factory's summary as server guidance at the start of a session, and "
+            "asks before running tools that change something.",
+            steps=[f"distill-agent connect codex --url {url} --key {k} --install",
+                   "or add the snippet to the file below, and set the DISTILL_KEY environment "
+                   "variable to your key; then restart Codex. `/mcp` in Codex lists distill."],
+            file="~/.codex/config.toml",
+            snippet=(f'[mcp_servers.distill]\nurl = "{mcp_url}"\n'
+                     f'bearer_token_env_var = "DISTILL_KEY"   # DISTILL_KEY={k}'),
+            lang="toml", installable=True),
         Guide(
             "claude-ai", "Claude (claude.ai)", "mcp",
             "Add the factory as a custom connector. claude.ai connects from Anthropic's cloud, "
@@ -203,9 +277,10 @@ def _run(cmd: list[str], stdin: str | None = None) -> str:
     return proc.stdout
 
 
-def install_claude_code(url: str, key: str, *, send_sessions: bool = True,
+def install_claude_code(url: str, key: str | None, *, send_sessions: bool = True,
                         trace_dirs: str = "") -> list[str]:
-    """Add the marketplace, install (or update) the plugin, and set its options."""
+    """Add the marketplace and install the plugin: ``distill`` (sign in, no key) when no key
+    is given, ``distill-key`` otherwise. The other variant is removed, so they never double."""
     claude = shutil.which("claude")
     if claude is None:
         raise DistillError("the `claude` command was not found; install Claude Code first")
@@ -218,19 +293,24 @@ def install_claude_code(url: str, key: str, *, send_sessions: bool = True,
     else:
         _run([claude, "plugin", "marketplace", "add", market])
         done.append(f"added the distill marketplace ({market})")
+    plugin = "distill-key" if key else "distill"
+    installed = _run([claude, "plugin", "list"])
     # Claude Code caches a plugin per version, so a reinstall is what picks up new files;
     # the settings are saved again right after.
-    reinstall = "distill@distill" in _run([claude, "plugin", "list"])
-    if reinstall:
-        _run([claude, "plugin", "uninstall", "distill@distill"])
-    _run([claude, "plugin", "install", "distill@distill"])
-    done.append("reinstalled the distill plugin" if reinstall else "installed the distill plugin")
-    values = {"url": url.rstrip("/"), "key": key,
-              "send_sessions": "true" if send_sessions else "false",
+    for variant in ("distill", "distill-key"):
+        if f"{variant}@distill" in installed:
+            _run([claude, "plugin", "uninstall", f"{variant}@distill"])
+    _run([claude, "plugin", "install", f"{plugin}@distill"])
+    done.append(f"installed the {plugin} plugin")
+    values = {"url": url.rstrip("/"), "send_sessions": "true" if send_sessions else "false",
               "trace_dirs": trace_dirs}
-    _run([claude, "plugin", "configure", "distill@distill", "--values-stdin"],
+    if key:
+        values["key"] = key
+    _run([claude, "plugin", "configure", f"{plugin}@distill", "--values-stdin"],
          stdin=json.dumps(values))
-    done.append("saved the factory URL and key in the plugin's settings")
+    done.append("saved the factory URL" + (" and key" if key else "") + " in its settings")
+    if not key:
+        done.append("in Claude Code, run /mcp and sign in to distill when it asks")
     return done
 
 

@@ -41,7 +41,6 @@ from ..model import (
     ChangeStatus,
     Kind,
     KnowledgeUnit,
-    Op,
     Signal,
     SignalKind,
     SignalStatus,
@@ -58,7 +57,7 @@ from ..store.search import search_chunks, search_units
 from ..wake.acl import visible
 from ..wake.ingest import IngestStats, ingest_document
 from ..wake.traces import trace_document
-from . import catalog
+from . import catalog, operator, views
 from .answer import answer
 from .context import build_context
 
@@ -132,6 +131,20 @@ class ToolCallIn(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class ChatMessage(BaseModel):
+    role: str = "user"
+    content: str
+
+
+class AssistantIn(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1)
+
+
+class ExecuteIn(BaseModel):
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 class KeyIn(BaseModel):
     name: str
     groups: list[str] = Field(default_factory=lambda: [EVERYONE])
@@ -194,8 +207,10 @@ class _McpDoor:
     """Routes ``/mcp`` to the MCP app, turning away callers without a valid key first."""
 
     def __init__(self, app: ASGIApp, mcp_app: ASGIApp,
-                 identify: Callable[[Mapping[str, str]], Caller]) -> None:
+                 identify: Callable[[Mapping[str, str]], Caller],
+                 challenge: str = "Bearer") -> None:
         self.app, self.mcp_app, self.identify = app, mcp_app, identify
+        self.challenge = challenge.encode()
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = scope.get("path", "")
@@ -210,7 +225,7 @@ class _McpDoor:
             body = json.dumps({"detail": e.detail}).encode()
             await send({"type": "http.response.start", "status": e.status_code,
                         "headers": [(b"content-type", b"application/json"),
-                                    (b"www-authenticate", b"Bearer")]})
+                                    (b"www-authenticate", self.challenge)]})
             await send({"type": "http.response.body", "body": body})
             return
         from .mcp_server import REQUEST_HEADERS
@@ -230,10 +245,38 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     reviewer_group = cfg.review.reviewer_group
     jobs = _Jobs()
 
+    oauth = None
+    issuer = ""
+    if cfg.auth.enabled:
+        from ..auth.server import DistillOAuthProvider
+
+        loopback = cfg.serve.host in ("127.0.0.1", "localhost", "::1")
+        issuer = (cfg.auto.public_url or (f"http://127.0.0.1:{cfg.serve.port}" if loopback
+                                          else "")).rstrip("/")
+        if not issuer:
+            raise DistillError("sign-in needs auto.public_url: the address people and agent "
+                               "platforms reach this factory at (https://...)")
+        oauth = DistillOAuthProvider(app, issuer)
+
+    def from_token(token: str) -> Caller | None:
+        if oauth is None:
+            return None
+        d = oauth.lookup(token)
+        if d is None:
+            return None
+        return Caller(str(d["subject"]), list(d["groups"]), bool(d["reviewer"]))
+
     def identify(headers: Mapping[str, str]) -> Caller:
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
+            signed_in = from_token(token)
+            if signed_in is not None:
+                return signed_in
+            if token.startswith("dat_"):
+                raise HTTPException(401, "sign-in expired; sign in again")
+            if oauth is not None and not cfg.auth.keys:
+                raise HTTPException(401, "this factory uses sign-in, not keys")
             for k in cfg.serve.api_keys:
                 secret = os.environ.get(k.key_env, "")
                 if secret and hmac.compare_digest(secret.encode(), token.encode()):
@@ -254,7 +297,20 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         raise HTTPException(401, "missing API key (Authorization: Bearer ...)")
 
     def caller(request: Request) -> Caller:
+        # People in the web app: a sign-in cookie (only when no bearer credential is sent).
+        session = request.cookies.get("distill_session")
+        if session and "authorization" not in request.headers:
+            signed_in = from_token(session)
+            if signed_in is not None:
+                # Cookies ride along on cross-site requests; changes need our own header.
+                if request.method not in ("GET", "HEAD", "OPTIONS") and \
+                        request.headers.get("x-distill") != "1":
+                    raise HTTPException(403, "missing X-Distill header")
+                return signed_in
         return identify(request.headers)
+
+    def _actor(c: Caller) -> operator.Actor:
+        return operator.Actor(c.name, list(c.groups), c.reviewer)
 
     mcp_server: Any = None
     mcp_app: Any = None
@@ -270,7 +326,7 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
                 return list(cfg.serve.default_groups), agent
             return c.groups, c.name
 
-        mcp_server = build_server(app, resolve=resolve)
+        mcp_server = build_server(app, resolve=resolve, automation=automation)
         mcp_app = mcp_server.streamable_http_app(
             streamable_http_path="/mcp", stateless_http=True, json_response=True,
             host=cfg.serve.host, transport_security=_transport_security(cfg))
@@ -292,8 +348,33 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     api = FastAPI(title="distill", version="0.1.0", lifespan=lifespan,
                   description="Curated organizational knowledge for agents and people. "
                               "Agents: the MCP endpoint at /mcp offers the same reads as tools.")
+    if oauth is not None:
+        from mcp.server.auth.routes import (
+            build_resource_metadata_url,
+            create_auth_routes,
+            create_protected_resource_routes,
+        )
+        from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOptions
+        from pydantic import AnyHttpUrl
+
+        from ..auth.routes import router as auth_router
+        from ..auth.server import SCOPE
+
+        api.router.routes.extend(create_auth_routes(
+            oauth, AnyHttpUrl(issuer),
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]),
+            revocation_options=RevocationOptions(enabled=True)))
+        api.router.routes.extend(create_protected_resource_routes(
+            AnyHttpUrl(f"{issuer}/mcp"), [AnyHttpUrl(issuer)], scopes_supported=[SCOPE],
+            resource_name=f"{cfg.org} knowledge"))
+        api.include_router(auth_router(oauth, cfg.org))
+        challenge = (f'Bearer resource_metadata="'
+                     f'{build_resource_metadata_url(AnyHttpUrl(f"{issuer}/mcp"))}"')
+    else:
+        challenge = "Bearer"
     if mcp_app is not None:
-        api.add_middleware(_McpDoor, mcp_app=mcp_app, identify=identify)
+        api.add_middleware(_McpDoor, mcp_app=mcp_app, identify=identify, challenge=challenge)
 
     def reviewer(c: Caller = Depends(caller)) -> Caller:
         if not c.reviewer:
@@ -304,11 +385,20 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     async def _distill_error(_request: Request, exc: DistillError) -> Any:
         from fastapi.responses import JSONResponse
 
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
+        status = 403 if isinstance(exc, operator.NotAllowed) else 409
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
 
-    @api.get("/", response_class=HTMLResponse)
-    def index_page() -> str:
+    # The web app: the Next.js build in serve/web when it is there (mounted last, below),
+    # else the single-page fallback. The fallback stays reachable at /classic either way.
+    web = resources.files("distill.serve") / "web"
+    has_web = web.is_dir() and (web / "index.html").is_file()
+
+    def classic() -> str:
         return (resources.files("distill.serve") / "static" / "index.html").read_text("utf-8")
+
+    api.get("/classic", response_class=HTMLResponse, include_in_schema=False)(classic)
+    if not has_web:
+        api.get("/", response_class=HTMLResponse, include_in_schema=False)(classic)
 
     @api.get("/api/me")
     def me(c: Caller = Depends(caller)) -> dict[str, Any]:
@@ -329,34 +419,46 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         """Everything that waits for a person, in one call: the review queue, what agents
         reported, what they could not get answered, what went stale, and what the factory
         applied on its own this week (to check after the fact)."""
-        pending = [ch for ch in app.index.changes(status=ChangeStatus.PENDING)
-                   if ch.needs_review and _change_visible(ch, c, app)]
-        sigs = [s for s in app.index.signals(SignalStatus.OPEN) if visible(s.acl, c.groups)]
-        week = utcnow() - timedelta(days=7)
-        auto = [ch for ch in app.index.changes(status=ChangeStatus.APPLIED)
-                if ch.op != Op.NOOP and not ch.needs_review and ch.decided_by is None
-                and ch.unit is not None and ch.unit.kind != Kind.BRIEF
-                and ch.decided_at is not None and ch.decided_at >= week
-                and _change_visible(ch, c, app)]
-        by_op: dict[str, int] = {}
-        for ch in pending:
-            by_op[ch.op.value] = by_op.get(ch.op.value, 0) + 1
-        return {
-            "review": len(pending),
-            "review_by_op": by_op,
-            "reports": [s.model_dump(mode="json") for s in sigs
-                        if s.kind != SignalKind.UNANSWERED],
-            "gaps": [s.model_dump(mode="json") for s in sigs
-                     if s.kind == SignalKind.UNANSWERED],
-            "stale": len(stale_units(app, c.groups)),
-            "automatic": [{"id": ch.id, "op": ch.op.value,
-                           "at": ch.decided_at.isoformat() if ch.decided_at else None,
-                           "rationale": ch.rationale,
-                           "unit": _unit_out(ch.unit) if ch.unit else None}
-                          for ch in sorted(auto, key=lambda ch: ch.decided_at or week,
-                                           reverse=True)[:40]],
-            "auto": automation.status() if automation else {"enabled": False},
-        }
+        return operator.inbox(app, _actor(c), automation, unit_out=_unit_out)
+
+    @api.get("/api/pending")
+    def pending(c: Caller = Depends(caller)) -> list[dict[str, Any]]:
+        """Changes waiting for a decision, numbered (the numbers work wherever an id does)."""
+        return operator.pending(app, _actor(c))
+
+    @api.get("/api/pending/{ref}")
+    def pending_one(ref: str, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """One change in full: proposed text, what it replaces, the evidence."""
+        return operator.show_change(app, _actor(c), ref)
+
+    # -- the operator agent: run the factory by talking to it ------------------------------
+
+    @api.post("/api/assistant")
+    def assistant_turn(body: AssistantIn, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """One turn of the operator agent. Look-ups run; a change comes back as a
+        ``proposal`` for the person to confirm with POST /api/assistant/execute."""
+        from . import assistant
+
+        actor = _actor(c)
+        turn = assistant.run_turn(app, assistant.build_tools(app, actor, automation),
+                                  [m.model_dump() for m in body.messages], who=c.name,
+                                  reviewer=c.reviewer)
+        return {"reply": turn.reply, "proposal": turn.proposal, "steps": turn.steps}
+
+    @api.post("/api/assistant/execute")
+    def assistant_execute(body: ExecuteIn, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """Carry out a change the person confirmed."""
+        from . import assistant
+
+        actor = _actor(c)
+        try:
+            result = assistant.execute(assistant.build_tools(app, actor, automation),
+                                       body.tool, body.args, reviewer=c.reviewer)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except (ValueError, KeyError) as e:
+            raise HTTPException(422, str(e)) from e
+        return {"ok": True, "result": result}
 
     @api.get("/api/agents")
     def agents(days: int = 30, c: Caller = Depends(caller)) -> dict[str, Any]:
@@ -387,7 +489,8 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
 
         base = cfg.auto.public_url or str(request.base_url).rstrip("/")
         return {"url": base, "placeholder": KEY_PLACEHOLDER,
-                "guides": [g.as_dict() for g in guides(base).values()]}
+                "sign_in": cfg.auth.enabled,
+                "guides": [g.as_dict() for g in guides(base, sign_in=cfg.auth.enabled).values()]}
 
     @api.delete("/api/keys/{name}")
     def revoke_key(name: str, c: Caller = Depends(reviewer)) -> dict[str, Any]:
@@ -550,6 +653,26 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
                      c: Caller = Depends(caller)) -> dict[str, Any]:
         return catalog.page(app, c.groups, kind, offset, limit)
 
+    # -- views for people: the knowledge graph, a unit's trace, agent sessions ------------
+
+    @api.get("/api/graph")
+    def knowledge_graph(c: Caller = Depends(caller)) -> dict[str, Any]:
+        """Units, topics, sources and people as a graph, limited to what the caller reads."""
+        return views.graph(app, c.groups)
+
+    @api.get("/api/units/{unit_id}/trace")
+    def unit_trace(unit_id: str, c: Caller = Depends(caller)) -> dict[str, Any]:
+        """How a unit came to be and how it is used, as one timeline."""
+        t = views.unit_trace(app, unit_id, c.groups)
+        if t is None:
+            raise HTTPException(404, "no such unit")
+        return t
+
+    @api.get("/api/sessions")
+    def agent_sessions(c: Caller = Depends(caller)) -> list[dict[str, Any]]:
+        """Agent sessions handed to the curator, and what each one led to."""
+        return views.sessions(app, c.groups)
+
     @api.get("/api/experts")
     def experts(q: str, k: int = 5, c: Caller = Depends(caller)) -> list[dict[str, Any]]:
         return [e.__dict__ for e in find_experts(app, q, c.groups, k=k)]
@@ -675,4 +798,17 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         app.index.set_meta("regression_open", None)
         return {"status": "cleared"}
 
+    if has_web:
+        from fastapi.staticfiles import StaticFiles
+
+        # Unknown API paths stay JSON 404s for agents, instead of falling through to the
+        # web app's HTML 404 page.
+        @api.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       include_in_schema=False)
+        def api_not_found(rest: str) -> None:
+            raise HTTPException(404, "Not Found")
+
+        # Last, so every API, sign-in and MCP route above wins. Pages hold no data: each one
+        # fetches from /api as the signed-in person.
+        api.mount("/", StaticFiles(directory=str(web), html=True), name="web")
     return api

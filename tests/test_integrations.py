@@ -267,6 +267,15 @@ def test_plugin_manifests_are_well_formed() -> None:
     assert json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"] == "distill"
     mcp = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]["distill"]
     assert mcp["type"] == "http" and mcp["url"].endswith("/mcp")
+    assert "headers" not in mcp, "the default plugin signs in: no key"
+    keyed_plugin = base / "plugins/distill-key"
+    kmcp = json.loads((keyed_plugin / ".mcp.json").read_text())["mcpServers"]["distill"]
+    assert "Bearer ${user_config.key}" in kmcp["headers"]["Authorization"]
+    assert {p["name"] for p in market["plugins"]} == {"distill", "distill-key"}
+    # Everything but the manifest and connection is the same in both variants.
+    for rel in ["skills/org-knowledge/SKILL.md", "commands/inbox.md", "commands/review.md",
+                "hooks/hooks.json", "hooks/send_trace.py", "README.md"]:
+        assert (plugin / rel).read_text() == (keyed_plugin / rel).read_text(), rel
     hooks = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]
     assert hooks["SessionEnd"][0]["hooks"][0]["timeout"] >= 5
     assert (plugin / "skills/org-knowledge/SKILL.md").read_text().startswith("---\nname:")
@@ -405,3 +414,183 @@ def test_generic_tool_endpoints_serve_any_platform(keyed: App) -> None:
     assert not call("flag_knowledge", what_is_wrong="Tools endpoint flag")["is_error"]
     assert any(s.text == "Tools endpoint flag" and s.reporter == "claude-code"
                for s in keyed.index.signals())
+
+
+# -- running the factory from Claude Code, Codex, or the terminal -----------------------------
+
+def _mcp_init(c: TestClient, key: str) -> dict[str, str]:
+    return {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}", "MCP-Protocol-Version": "2025-06-18"}
+
+
+def _rpc_ok(c: TestClient, key: str, method: str, params: dict[str, Any]) -> Any:
+    r = c.post("/mcp", headers=_mcp_init(c, key),
+               json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    assert r.status_code == 200, r.text
+    return r.json()["result"]
+
+
+def test_reviewers_run_the_factory_from_their_agent(reviewer_app: App) -> None:
+    """Claude Code / Codex with a reviewer key get the operator tools; other agents never
+    see them, and look-ups are marked read-only so clients only ask before changes."""
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        rev = {t["name"]: t for t in _rpc_ok(c, "rev-key", "tools/list", {})["tools"]}
+        coder = {t["name"] for t in _rpc_ok(c, "coder-key", "tools/list", {})["tools"]}
+        assert {"inbox", "show_change", "approve_change", "issue_key"} <= set(rev)
+        assert not coder & {"inbox", "approve_change", "issue_key", "list_pending"}
+        assert rev["inbox"]["annotations"]["readOnlyHint"] is True
+        assert rev["ask"]["annotations"]["readOnlyHint"] is True
+        assert rev["approve_change"]["annotations"]["readOnlyHint"] is False
+        assert rev["reject_change"]["annotations"]["destructiveHint"] is True
+
+        def call(key: str, name: str, args: dict[str, Any]) -> Any:
+            return _rpc_ok(c, key, "tools/call", {"name": name, "arguments": args})
+
+        box = call("rev-key", "inbox", {})
+        assert not box.get("isError") and "pending" in json.dumps(box)
+        pending = json.loads(box["content"][0]["text"])["pending"]
+        sup = next(p for p in pending if p["op"] == "SUPERSEDE")
+        shown = json.loads(call("rev-key", "show_change", {"ref": str(sup["n"])})["content"][0]["text"])
+        assert shown["proposed"]["body"] != shown["current"][0]["body"]
+        done = call("rev-key", "approve_change", {"ref": sup["id"], "note": "checked"})
+        assert json.loads(done["content"][0]["text"])["status"] == "applied"
+        # A non-reviewer agent calling an operator tool anyway is refused.
+        refused = call("coder-key", "approve_change", {"ref": "1"})
+        assert refused["isError"] and "reviewer" in refused["content"][0]["text"]
+
+
+def test_operator_agent_proposes_changes_and_never_makes_them_itself(
+        reviewer_app: App, llm: ScriptedLLM) -> None:
+    steps = iter([{"action": "list_pending", "args": {}},
+                  {"action": "approve", "args": {"ref": "1", "note": "fine"},
+                   "message": "Approve change #1?"}])
+    llm.assistant_fn = lambda _user: next(steps)
+    rev = {"Authorization": "Bearer rev-key"}
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        before = c.get("/api/pending", headers=rev).json()
+        r = c.post("/api/assistant", headers=rev,
+                   json={"messages": [{"role": "user", "content": "approve the first one"}]}).json()
+        assert r["steps"][0]["tool"] == "list_pending" and r["proposal"]["tool"] == "approve"
+        assert r["proposal"]["summary"].startswith("Approve ")
+        assert c.get("/api/pending", headers=rev).json() == before, "nothing done yet"
+        # The person confirms: now it happens.
+        done = c.post("/api/assistant/execute", headers=rev,
+                      json={"tool": "approve", "args": r["proposal"]["args"]}).json()
+        assert done["ok"] and done["result"]["status"] == "applied"
+        assert len(c.get("/api/pending", headers=rev).json()) == len(before) - 1
+        # A non-reviewer cannot execute changes, whatever the agent proposed.
+        assert c.post("/api/assistant/execute", headers={"Authorization": "Bearer coder-key"},
+                      json={"tool": "approve", "args": {"ref": "1"}}).status_code == 403
+
+
+def test_operator_agent_answers_from_lookups(reviewer_app: App, llm: ScriptedLLM) -> None:
+    seen: list[str] = []
+
+    def script(user: str) -> dict[str, Any]:
+        seen.append(user)
+        if "Results so far" not in user:
+            return {"action": "inbox", "args": {}}
+        return {"action": "reply", "message": "2 decisions are waiting."}
+
+    llm.assistant_fn = script
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        r = c.post("/api/assistant", headers={"Authorization": "Bearer rev-key"},
+                   json={"messages": [{"role": "user", "content": "what needs me?"}]}).json()
+    assert r["reply"] == "2 decisions are waiting." and r["proposal"] is None
+    assert "waiting_for_decision" in seen[-1], "the look-up's result reached the model"
+
+
+def test_operator_agent_stops_looping_and_answers(reviewer_app: App, llm: ScriptedLLM) -> None:
+    """A small model that keeps repeating the same look-up is made to answer from it."""
+    def script(user: str) -> dict[str, Any]:
+        if "Now answer the person" in user:
+            return {"action": "reply", "message": "Change #2 came from an agent session."}
+        return {"action": "list_pending", "args": {}}
+
+    llm.assistant_fn = script
+    with TestClient(create_app(reviewer_app), base_url="http://127.0.0.1:8780") as c:
+        r = c.post("/api/assistant", headers={"Authorization": "Bearer rev-key"},
+                   json={"messages": [{"role": "user", "content": "which came from a session?"}]})
+    body = r.json()
+    assert body["reply"] == "Change #2 came from an agent session."
+    assert [s["tool"] for s in body["steps"]] == ["list_pending"], "looked up once, not five times"
+
+
+def test_init_writes_a_working_config(tmp_path: Path) -> None:
+    """`distill init` must work: the template holds YAML examples with braces."""
+    import structlog
+    from typer.testing import CliRunner
+
+    from distill.cli import cli
+    from distill.config import load_config
+
+    try:
+        r = CliRunner().invoke(cli, ["init", str(tmp_path / "f"), "--org", "Test Co"])
+    finally:
+        # The CLI points logging at the runner's (now closed) stderr; restore it for the
+        # tests that follow.
+        structlog.reset_defaults()
+    assert r.exit_code == 0, r.output
+    cfg = load_config(tmp_path / "f" / "distill.yaml")
+    assert cfg.org == "Test Co" and cfg.auto.enabled and not cfg.auth.enabled
+
+
+def test_sign_in_guides_never_mention_a_key() -> None:
+    from distill.connect import KEY_PLACEHOLDER, guides
+
+    g = guides("https://kb.acme.io", sign_in=True)
+    for name in ("claude-code", "claude-ai", "codex", "cursor", "vscode", "mcp"):
+        text = g[name].snippet + " ".join(g[name].steps)
+        assert KEY_PLACEHOLDER not in text and "Bearer" not in text and "--key" not in text, name
+
+
+def test_init_takes_the_model_you_choose(tmp_path: Path) -> None:
+    import structlog
+    from typer.testing import CliRunner
+
+    from distill.cli import cli
+    from distill.config import load_config
+
+    try:
+        r = CliRunner().invoke(cli, ["init", str(tmp_path / "f"), "--model", "phi4-mini"])
+    finally:
+        structlog.reset_defaults()
+    assert r.exit_code == 0, r.output
+    cfg = load_config(tmp_path / "f" / "distill.yaml")
+    assert cfg.llm.models["strong"].model == "phi4-mini"
+
+
+def test_graph_trace_and_sessions_views(keyed: App, llm: ScriptedLLM) -> None:
+    h_pub = {"Authorization": "Bearer coder-key"}
+    h_lead = {"Authorization": "Bearer exec-key"}
+    with TestClient(create_app(keyed), base_url="http://127.0.0.1:8780") as c:
+        g = c.get("/api/graph", headers=h_pub).json()
+        labels = {n["label"] for n in g["nodes"]}
+        assert "Deploying the billing service" in labels and "Globex acquisition talks" not in labels
+        assert g["counts"]["unit"] > 3 and g["counts"]["topic"] >= 1
+        ids = {n["id"] for n in g["nodes"]}
+        assert all(e["source"] in ids and e["target"] in ids for e in g["edges"])
+        assert {"about", "cites"} <= {e["kind"] for e in g["edges"]}
+        lead = c.get("/api/graph", headers=h_lead).json()
+        assert "Globex acquisition talks" in {n["label"] for n in lead["nodes"]}
+
+        unit = next(n for n in g["nodes"] if n["label"] == "Deploying the billing service")
+        answer(keyed, "How do I deploy billing?", ["everyone"], reporter="claude-code",
+               use_briefs=False)
+        t = c.get(f"/api/units/{unit['id']}/trace", headers=h_pub).json()
+        stages = [e["stage"] for e in t["events"]]
+        assert stages[0] == "read" and "proposed" in stages and "used" in stages
+        assert any(u["by"] == "claude-code" for u in t["usage"])
+        secret = next(n for n in lead["nodes"] if n["label"] == "Globex acquisition talks")
+        assert c.get(f"/api/units/{secret['id']}/trace", headers=h_pub).status_code == 404
+
+        llm.extract_rules[CORRECTION] = [{
+            "kind": "fact", "title": "Billing deploy approvals",
+            "body": "Billing service deploys need two approvals in #platform.",
+            "quote": CORRECTION, "topics": ["deploys"], "confidence": 0.9}]
+        Distill(key="coder-key", http=c).send_trace("sess-9", JSONL)
+        run_sleep(keyed)
+        sessions = c.get("/api/sessions", headers=h_pub).json()
+        s = next(x for x in sessions if x["session"] == "sess-9")
+        assert s["agent"] == "claude-code" and s["status"] == "read"
+        assert s["learned"] and s["learned"][0]["title"] == "Billing deploy approvals"

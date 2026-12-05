@@ -1,7 +1,8 @@
-//! distill-agent: connect agents and people to a distill knowledge factory.
+//! distill-agent: run and connect to a distill knowledge factory from the terminal.
 //!
 //! One small program for the machines people work on -- nothing else to install:
 //!
+//!   distill-agent                                   # the operator console
 //!   distill-agent login --url https://distill.acme.io --key dk_...
 //!   distill-agent connect claude-code --install     # the Claude Code plugin
 //!   distill-agent connect claude-desktop --install  # Claude Desktop, via `distill-agent mcp`
@@ -13,16 +14,21 @@
 mod api;
 mod config;
 mod connect;
+mod console;
 mod hook;
 mod mcp;
+mod signin;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "distill-agent", version,
-          about = "Connect agents and people to a distill knowledge factory.")]
+#[command(
+    name = "distill-agent",
+    version,
+    about = "Connect agents and people to a distill knowledge factory."
+)]
 struct Cli {
     /// The factory's URL (default: saved login, DISTILL_URL, or http://127.0.0.1:8780).
     #[arg(long, global = true)]
@@ -31,13 +37,39 @@ struct Cli {
     #[arg(long, global = true)]
     key: Option<String>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Check the URL and key with the factory and remember them on this machine.
-    Login,
+    /// The operator console (the default): slash commands, or plain words to the factory's
+    /// agent; every change it proposes needs your yes.
+    Console,
+    /// What needs a person: decisions, reports, unanswered questions.
+    Inbox,
+    /// Changes waiting for a decision, numbered.
+    Review,
+    /// One waiting change, as a diff with its evidence.
+    Show { change: String },
+    /// Approve a waiting change (number or id).
+    Approve {
+        change: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Reject a waiting change (number or id).
+    Reject {
+        change: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Sign in to the factory (opens your browser; no key needed) -- or, with --key, check
+    /// and remember a key instead.
+    Login {
+        /// Print the sign-in link instead of opening a browser (SSH, headless).
+        #[arg(long)]
+        no_browser: bool,
+    },
     /// Forget the saved URL and key.
     Logout,
     /// Show which factory and key this machine uses, and who the factory says you are.
@@ -62,7 +94,7 @@ enum Cmd {
         #[arg(long)]
         unit: Option<String>,
     },
-    /// Connect an agent platform: list them, print setup, or install (claude-code,
+    /// Connect an agent platform: list them, print setup, or install (claude-code, codex,
     /// claude-desktop).
     Connect {
         platform: Option<String>,
@@ -90,7 +122,11 @@ enum HookCmd {
 
 fn joined(words: &[String], what: &str) -> Result<String, String> {
     let s = words.join(" ");
-    if s.trim().is_empty() { Err(format!("give the {what}")) } else { Ok(s) }
+    if s.trim().is_empty() {
+        Err(format!("give the {what}"))
+    } else {
+        Ok(s)
+    }
 }
 
 fn print_answer(a: &Value) {
@@ -99,8 +135,12 @@ fn print_answer(a: &Value) {
     if !cites.is_empty() {
         println!();
         for c in cites {
-            println!("[{}] {}  {}", c["n"], c["title"].as_str().unwrap_or(""),
-                     c["id"].as_str().or(c["uri"].as_str()).unwrap_or(""));
+            println!(
+                "[{}] {}  {}",
+                c["n"],
+                c["title"].as_str().unwrap_or(""),
+                c["id"].as_str().or(c["uri"].as_str()).unwrap_or("")
+            );
         }
     }
 }
@@ -109,13 +149,26 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let settings = config::resolve(cli.url.clone(), cli.key.clone());
     let client = api::Client::new(&settings);
-    let result: Result<(), String> = match cli.cmd {
+    let st = console::Style::detect();
+    let result: Result<(), String> = match cli.cmd.unwrap_or(Cmd::Console) {
+        Cmd::Console => return ExitCode::from(console::run(&client, &settings.url) as u8),
+        Cmd::Inbox => console::print_inbox(&client, &st),
+        Cmd::Review => console::print_pending(&client, &st),
+        Cmd::Show { change } => console::print_change(&client, &st, &change).map(|_| ()),
+        Cmd::Approve { change, note } => console::decide(&client, &st, true, &change, note.as_deref()),
+        Cmd::Reject { change, note } => console::decide(&client, &st, false, &change, note.as_deref()),
         Cmd::Mcp => return ExitCode::from(mcp::serve(&client) as u8),
         Cmd::Hook(HookCmd::SessionEnd) => return ExitCode::from(hook::session_end(&client) as u8),
-        Cmd::Login => (|| {
-            let key = settings.key.as_deref().ok_or("give --key (and --url)")?;
-            let me = client.get_json("/api/me", &[])?;
-            let path = config::save(&settings.url, key)?;
+        Cmd::Login { no_browser } => (|| {
+            let path = if let Some(key) = cli.key.as_deref() {
+                client.get_json("/api/me", &[])?;
+                config::save_key(&settings.url, key)?
+            } else {
+                let s = signin::login(&settings.url, !no_browser)?;
+                config::save_sign_in(&settings.url, &s)?
+            };
+            let fresh = config::resolve(Some(settings.url.clone()), cli.key.clone());
+            let me = api::Client::new(&fresh).get_json("/api/me", &[])?;
             println!("Logged in to {} ({}) as {}, reading: {}", settings.url,
                      me["org"].as_str().unwrap_or("?"), me["name"].as_str().unwrap_or("?"),
                      me["groups"].as_array().map(|g| g.iter().filter_map(Value::as_str)
@@ -129,8 +182,9 @@ fn main() -> ExitCode {
         }
         Cmd::Status => {
             println!("factory: {}\nkey:     {}", settings.url,
-                     if settings.key.is_some() { format!("set (from {})", settings.key_from) }
-                     else { "none".into() });
+                     if settings.key.is_some() || settings.sign_in.is_some() {
+                         format!("set (from {})", settings.key_from)
+                     } else { "none -- run `distill-agent login`".into() });
             client.get_json("/api/me", &[]).map(|me| {
                 println!("you are: {} in {}, reading {}", me["name"].as_str().unwrap_or("?"),
                          me["org"].as_str().unwrap_or("?"), me["groups"]);
@@ -160,12 +214,13 @@ fn main() -> ExitCode {
         Cmd::Connect { platform, install, no_sessions, trace_dirs } => {
             if install {
                 let done = match platform.as_deref() {
-                    Some("claude-code") => connect::install_claude_code(&settings, !no_sessions, &trace_dirs),
+                    Some("claude-code") => connect::install_claude_code(&settings, cli.key.is_some() || settings.key.is_some(), !no_sessions, &trace_dirs),
                     Some("claude-desktop") => {
                         connect::install_claude_desktop(&settings, &connect::claude_desktop_config())
                     }
-                    _ => Err("--install supports claude-code and claude-desktop; for other platforms \
-                              run without --install and paste the setup".to_string()),
+                    Some("codex") => connect::install_codex(&settings, &connect::codex_config()),
+                    _ => Err("--install supports claude-code, codex and claude-desktop; for other \
+                              platforms run without --install and paste the setup".to_string()),
                 };
                 done.map(|lines| lines.iter().for_each(|l| println!("✓ {l}")))
             } else {

@@ -44,6 +44,10 @@ class ProviderConfig(BaseModel):
     """Let reasoning models think before answering (Ollama native API only). Off by default:
     the curator's calls are schema-constrained and thinking multiplies their latency."""
     timeout_s: float = 600.0
+    deadline_s: float = 240.0
+    """Longest one generation may run (Ollama, streamed). Past it the request is cut off --
+    which also stops the server generating -- and treated like a too-long answer (an
+    extraction batch is split and retried). Keeps one runaway reply from stalling the queue."""
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Merged into every request body, for server-specific switches."""
 
@@ -82,7 +86,7 @@ def _ref(v: Any) -> Any:
 
 PURPOSE_ROLES: dict[str, str] = {
     "extract": "fast", "probe": "fast", "judge": "fast",
-    "consolidate": "strong", "brief": "strong", "answer": "strong",
+    "consolidate": "strong", "brief": "strong", "answer": "strong", "assistant": "strong",
 }
 """Which role each step of the pipeline uses unless ``llm.routes`` says otherwise."""
 
@@ -95,13 +99,10 @@ class LLMConfig(ProviderConfig):
     next sleep."""
 
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
-    models: dict[str, ModelRef] = Field(default_factory=lambda: {
-        # Sized for a 4 GB laptop GPU. A bigger card or a hosted model can take `strong`.
-        "fast": ModelRef(model="qwen3:4b"),
-        "strong": ModelRef(model="qwen3:4b"),
-    })
-    """Roles. ``fast`` (many calls, short outputs) and ``strong`` (fewer calls needing more
-    judgment) always exist; define any others and route steps to them."""
+    models: dict[str, ModelRef] = Field(default_factory=dict)
+    """Roles: which model does which work. distill has no default model -- set at least one
+    (``strong``; then every step uses it), any model your server has. ``fast`` (many calls,
+    short outputs) can be a lighter one; define any others and route steps to them."""
     routes: dict[str, str] = Field(default_factory=dict)
     """Step -> role, overriding PURPOSE_ROLES, e.g. ``{judge: strong, answer: chat}``."""
     temperature: float = 0.1
@@ -114,8 +115,15 @@ class LLMConfig(ProviderConfig):
         if not isinstance(v, dict):
             return v
         out = {k: _ref(x) for k, x in v.items()}
-        out.setdefault("fast", {"model": "qwen3:4b"})
-        out.setdefault("strong", out["fast"])
+        # The fill-in line a new config is written with counts as "not set".
+        out = {k: x for k, x in out.items()
+               if (x.get("model") if isinstance(x, dict) else getattr(x, "model", x))
+               != MODEL_PLACEHOLDER}
+        # One model is enough: the other standard role uses it too.
+        if "strong" in out:
+            out.setdefault("fast", out["strong"])
+        elif "fast" in out:
+            out["strong"] = out["fast"]
         return out
 
     def provider(self, name: str) -> ProviderConfig:
@@ -128,11 +136,19 @@ class LLMConfig(ProviderConfig):
         return self.providers[name]
 
     def role_for(self, role: str, purpose: str) -> str:
+        if not self.models:
+            raise ConfigError(NO_MODEL)
         chosen = self.routes.get(purpose, role)
         if chosen not in self.models:
             raise ConfigError(f"llm: role {chosen!r} (for {purpose}) is not defined in "
                               f"llm.models (have: {', '.join(self.models)})")
         return chosen
+
+
+MODEL_PLACEHOLDER = "SET-YOUR-MODEL"
+NO_MODEL = ("no model is set: put the model that should do the work under llm.models in "
+            "distill.yaml (`strong: <model>`) -- any model your server has, e.g. one from "
+            "`ollama list`. distill has no default model.")
 
 
 class EmbeddingConfig(BaseModel):
@@ -270,6 +286,66 @@ class TracesConfig(BaseModel):
     max_chars: int = 60_000
 
 
+class SignInProvider(BaseModel):
+    """An identity provider people sign in with. distill is the OAuth server agents' platforms
+    (Claude Code, claude.ai, Codex ...) talk to; it sends the person to this provider to prove
+    who they are. Register the redirect URI ``<public_url>/auth/callback`` with the provider."""
+
+    type: Literal["google", "microsoft", "github", "oidc", "local"]
+    name: str | None = None
+    """Label on the sign-in page (default: the type)."""
+    client_id: str = ""
+    client_secret_env: str | None = None
+    """Name of the environment variable holding the client secret (never the secret)."""
+    tenant: str = "organizations"
+    """Microsoft only: your tenant id, or organizations / common / consumers."""
+    issuer: str | None = None
+    """Generic OIDC only: the issuer URL (its /.well-known/openid-configuration is read)."""
+
+    @property
+    def label(self) -> str:
+        return self.name or {"google": "Google", "microsoft": "Microsoft", "github": "GitHub",
+                             "local": "this computer"}.get(self.type, self.type)
+
+
+class GroupRule(BaseModel):
+    """Who gets which groups: matched by email or by verified company domain."""
+
+    emails: list[str] = Field(default_factory=list)
+    domains: list[str] = Field(default_factory=list)
+    groups: list[str]
+
+
+class AuthConfig(BaseModel):
+    """Sign-in instead of keys. With ``sign_in`` set, people connect Claude Code, claude.ai,
+    Codex or any MCP client by signing in; the platform keeps and refreshes the token.
+
+    Organizations allow their company domain and map people to groups with ``groups``;
+    an individual lists themselves in ``owners``. Nobody is let in by default."""
+
+    sign_in: list[SignInProvider] = Field(default_factory=list)
+    allow_domains: list[str] = Field(default_factory=list)
+    """Anyone with a verified account in these domains may sign in (Google Workspace and
+    Microsoft accounts must belong to the organization itself, not just use its address)."""
+    allow_emails: list[str] = Field(default_factory=list)
+    owners: list[str] = Field(default_factory=list)
+    """People who run this factory: they may sign in and get reviewer and admin rights."""
+    microsoft_tenants: list[str] = Field(default_factory=list)
+    """Microsoft: only accept accounts from these tenant ids (recommended with 'common')."""
+    groups: list[GroupRule] = Field(default_factory=list)
+    default_groups: list[str] = Field(default_factory=lambda: [EVERYONE])
+    """Groups every signed-in person gets."""
+    access_token_minutes: int = Field(default=60, gt=0)
+    refresh_token_days: int = Field(default=30, gt=0)
+    web_session_hours: int = Field(default=12, gt=0)
+    keys: bool = True
+    """Keep accepting API keys alongside sign-in (for scripts and headless agents)."""
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.sign_in)
+
+
 class AutoConfig(BaseModel):
     """The factory running itself: ``distill serve`` ingests and sleeps on its own, so nobody
     runs commands. People only decide what the review gate holds for them."""
@@ -322,6 +398,7 @@ class DistillConfig(BaseModel):
     auto: AutoConfig = Field(default_factory=AutoConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
     traces: TracesConfig = Field(default_factory=TracesConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
 
     def resolve(self, p: Path) -> Path:
         return p if p.is_absolute() else (self.root / p).resolve()
@@ -380,6 +457,14 @@ def load_config(path: Path | None = None) -> DistillConfig:
     return cfg
 
 
+def models_block(model: str | None) -> str:
+    """The llm.models lines of a new config: the chosen model, or a line to fill in."""
+    if model:
+        return f"  models:\n    strong: {model}\n"
+    return ("  models:\n    strong: SET-YOUR-MODEL   # required, e.g. a name from "
+            "`ollama list`\n")
+
+
 DEFAULT_CONFIG_YAML = """\
 # distill knowledge factory configuration.
 org: {org}
@@ -400,10 +485,9 @@ llm:
   # providers:
   #   hosted: {base_url: "https://api.openai.com/v1", api_key_env: OPENAI_API_KEY}
   #   gpu-box: {base_url: "http://gpu-box:8000/v1"}     # vLLM, LM Studio, llama.cpp ...
-  models:
-    fast: qwen3:4b     # extraction, probes, judging
-    strong: qwen3:4b   # consolidation, briefs, answers -- e.g. gpt-4.1-mini@hosted
-  # routes: {judge: strong}   # send any step (extract, consolidate, brief, probe, judge,
+  # Which model does the work -- any model your server has; distill has no default.
+  # One is enough; add `fast:` for a lighter model on the bulk steps (extraction, probes).
+{models}  # routes: {judge: strong}   # send any step (extract, consolidate, brief, probe, judge,
   #                           # answer) to any role defined above
 
 embedding:
@@ -431,6 +515,15 @@ serve:
   # api_keys:
   #   - {name: coding-agent, key_env: KEY_CODING, groups: [everyone]}
   #   - {name: exec-assistant, key_env: KEY_EXEC, groups: [everyone, leadership]}
+
+# Sign-in instead of keys: people connect Claude Code, claude.ai, Codex ... with their account.
+# auth:
+#   sign_in:
+#     - {type: google, client_id: "...", client_secret_env: GOOGLE_SECRET}
+#   allow_domains: [example.com]          # an organization: its company accounts
+#   owners: [you@example.com]             # you run it: reviewer + admin
+#   groups:
+#     - {emails: [reviewer@example.com], groups: [reviewers]}
 
 # The factory runs itself while `distill serve` is up: nobody needs to run ingest or sleep.
 auto:

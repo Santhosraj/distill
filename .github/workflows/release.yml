@@ -1,0 +1,124 @@
+# Push a tag like v0.1.0 to publish a GitHub release with:
+#   - distill-agent for Linux (x86_64, aarch64; static musl), macOS (Intel, Apple silicon) and Windows
+#   - the Python package (wheel and sdist), web app included
+#   - install.sh / install.ps1 and SHA256SUMS
+# A tag with a hyphen (v0.2.0-rc.1) publishes a pre-release, which "latest" skips.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Versions match the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          tag="${GITHUB_REF_NAME#v}"
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          rs=$(sed -n 's/^version = "\(.*\)"/\1/p' agent/Cargo.toml | head -1)
+          echo "tag $tag, distill $py, distill-agent $rs"
+          if [ "$py" != "$tag" ] || [ "$rs" != "$tag" ]; then
+            echo "::error::Set version = \"$tag\" in pyproject.toml and agent/Cargo.toml (and Cargo.lock) before tagging."
+            exit 1
+          fi
+
+  agent:
+    name: distill-agent ${{ matrix.asset }}
+    needs: versions
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: distill-agent-linux-x86_64, run: true }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, asset: distill-agent-linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: distill-agent-macos-aarch64, run: true }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: distill-agent-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: distill-agent-windows-x86_64.exe, run: true }
+    defaults:
+      run:
+        shell: bash
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # Linux: static musl binaries that run on any distribution. zig is the C cross-compiler
+      # for ring; cargo-zigbuild brings it along. (The build reads the plugin files from ../src,
+      # so it must run on the runner rather than in a container that only sees agent/.)
+      - if: runner.os == 'Linux'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: |
+          python -m pip install cargo-zigbuild
+          cargo zigbuild --release --locked --target ${{ matrix.target }}
+      - if: runner.os != 'Linux'
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Collect
+        run: |
+          mkdir -p ../dist
+          exe=distill-agent; [ "$RUNNER_OS" = Windows ] && exe=distill-agent.exe
+          cp "target/${{ matrix.target }}/release/$exe" "../dist/${{ matrix.asset }}"
+      - if: matrix.run
+        run: ../dist/${{ matrix.asset }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  python:
+    name: Python package
+    needs: versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install build
+          python -m build
+      - name: The wheel carries the web app and the Claude Code plugin
+        run: |
+          whl=$(ls dist/*.whl)
+          python -m zipfile -l "$whl" | grep -q "distill/serve/web/index.html"
+          python -m zipfile -l "$whl" | grep -q "distill/integrations/claude_code/.claude-plugin/marketplace.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [agent, python]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp agent/install.sh agent/install.ps1 dist/
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes \
+            --title "distill $GITHUB_REF_NAME" $pre

@@ -210,7 +210,117 @@ td.num { font-family: var(--mono); text-align: right; }
 .md ul { padding-left: 18px; margin: 6px 0; } .md li { margin: 3px 0; }
 .md p { margin: 6px 0; }
 
+/* ---- motion: calm, quick, and off for people who ask for less ---- */
+:root { --ease: cubic-bezier(.2, .7, .2, 1); --fast: .18s; --slow: .45s; }
+body { transition: background-color var(--slow) var(--ease), color var(--slow) var(--ease); }
+a, .btn, .tile, .urow, .item, .rail a, .iconbtn, input.f, textarea.f, .search input {
+  transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease),
+              color var(--fast) var(--ease), transform var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.tile:hover { transform: translateY(-2px); box-shadow: 0 6px 18px -12px rgba(0,0,0,.35); }
+.btn:active { transform: translateY(1px); }
+.urow:hover, .item:hover { transform: translateX(2px); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+@keyframes flow { to { stroke-dashoffset: -24; } }
+@keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+main.in > * { animation: rise var(--slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 45ms); }
+.sk { height: 14px; border-radius: 4px; margin: 10px 0;
+  background: linear-gradient(90deg, var(--sunk) 25%, var(--rule) 50%, var(--sunk) 75%);
+  background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+.sk.w60 { width: 60%; } .sk.w40 { width: 40%; } .sk.tall { height: 120px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ---- overview: a calm headline, a stat strip, the pipeline ---- */
+.hero { position: relative; padding: 8px 0 6px; }
+.hero::before { content: ""; position: absolute; inset: -28px -40px auto -40px; height: 220px; z-index: -1;
+  background-image: radial-gradient(var(--rule-strong) 1px, transparent 1px); background-size: 18px 18px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,.55), transparent);
+          mask-image: linear-gradient(to bottom, rgba(0,0,0,.55), transparent); }
+.hero h1 { font-size: 40px; line-height: 1.12; letter-spacing: -.015em; max-width: 860px; text-wrap: balance; }
+.hero h1 em { font-style: italic; color: var(--accent); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 99px;
+  border: 1px solid var(--rule-strong); background: var(--panel); color: var(--ink-2); }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+.pill.live i { animation: pulse 1.6s var(--ease) infinite; }
+.pill.warn i { background: var(--warn); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0; margin: 22px 0 8px;
+  border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.stats div { padding: 14px 16px 12px; border-right: 1px solid var(--rule); }
+.stats div:last-child { border-right: 0; }
+.stats b { display: block; font: 400 34px/1.1 var(--serif); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.stats span { font-size: 12px; color: var(--muted); }
+.flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 18px 0 4px; position: relative; }
+.flow > div { position: relative; padding: 12px 12px 10px; }
+.flow .no { font: 11px var(--mono); color: var(--muted); letter-spacing: .08em; }
+.flow .nm { font: 400 18px var(--serif); margin: 2px 0; }
+.flow .v { font-size: 12.5px; color: var(--ink-2); }
+.flow .on .nm { color: var(--accent); }
+.flow svg { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 6px; overflow: visible; }
+.flow line { stroke: var(--rule-strong); stroke-width: 2; }
+.flow line.run { stroke: var(--accent); stroke-dasharray: 6 6; animation: flow 1s linear infinite; }
+.flow .tick { position: absolute; top: -4px; left: 12px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--panel); border: 2px solid var(--rule-strong); }
+.flow .on .tick { border-color: var(--accent); background: var(--accent); }
+
+/* ---- coverage matrix ---- */
+.matrix { display: grid; gap: 3px; font-size: 12.5px; align-items: center; }
+.matrix .h { font: 600 10.5px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 4px 2px; }
+.matrix .t { text-transform: capitalize; padding: 4px 8px 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix .c { height: 26px; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+  font: 11px var(--mono); color: var(--ink); background: color-mix(in srgb, var(--accent) calc(var(--v) * 100%), var(--sunk)); }
+.matrix .c.z { color: var(--muted); background: var(--sunk); }
+.matrix .c.st { background: color-mix(in srgb, var(--warn) calc(var(--v) * 100%), var(--sunk)); }
+
+/* ---- knowledge graph ---- */
+.gwrap { position: relative; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); overflow: hidden;
+  height: min(72vh, 720px); }
+.gwrap svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.gwrap svg.drag { cursor: grabbing; }
+.gwrap .edge { stroke: var(--rule-strong); stroke-width: 1; transition: opacity var(--fast) var(--ease); }
+.gwrap .edge.replaces { stroke: var(--warn); stroke-dasharray: 4 3; }
+.gwrap .node { transition: opacity var(--fast) var(--ease); cursor: pointer; }
+.gwrap .node circle { stroke: var(--panel); stroke-width: 1.5; }
+.gwrap .node text { font: 11px var(--sans); fill: var(--ink-2); pointer-events: none; paint-order: stroke;
+  stroke: var(--panel); stroke-width: 3px; }
+.gwrap .dim { opacity: .12; }
+.gwrap .hit circle { stroke: var(--ink); stroke-width: 2; }
+.gtools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; }
+.chip { font-size: 12px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--rule-strong); background: var(--panel);
+  cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.chip.off { opacity: .45; }
+.gtip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--rule-strong);
+  border-radius: 8px; padding: 8px 10px; font-size: 12.5px; max-width: 280px; box-shadow: 0 8px 24px -14px rgba(0,0,0,.5);
+  opacity: 0; transform: translateY(4px); transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.gtip.on { opacity: 1; transform: none; }
+.gtip b { display: block; font-weight: 600; }
+.gstats { position: absolute; left: 12px; bottom: 10px; font: 11px var(--mono); color: var(--muted); }
+
+/* ---- trace timeline ---- */
+.trace { list-style: none; margin: 0; padding: 0 0 0 18px; position: relative; }
+.trace::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 2px; background: var(--rule); }
+.trace li { position: relative; padding: 6px 0 14px; }
+.trace li::before { content: ""; position: absolute; left: -18px; top: 11px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--panel); border: 2px solid var(--sc, var(--rule-strong)); }
+.trace li[data-s="read"] { --sc: var(--k-fact); } .trace li[data-s="proposed"] { --sc: var(--k-decision); }
+.trace li[data-s="applied"], .trace li[data-s="decided"] { --sc: var(--accent); }
+.trace li[data-s="version"] { --sc: var(--muted); } .trace li[data-s="used"] { --sc: var(--k-data_access); }
+.trace .when { font: 11px var(--mono); color: var(--muted); }
+.trace .what { font-weight: 500; }
+.trace .q { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--rule-strong); color: var(--ink-2);
+  font-family: var(--serif); font-size: 14.5px; }
+.stage { font: 600 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--sc, var(--muted)); margin-right: 6px; }
+
+/* ---- sessions ---- */
+.sess { border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; margin-bottom: 10px; background: var(--panel); }
+.sess .top2 { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+
 @media (max-width: 860px) {
+  .hero h1 { font-size: 30px; }
+  .flow { grid-template-columns: 1fr 1fr; }
+  .flow svg { display: none; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .top { gap: 10px; padding: 10px 12px; }
   h1 { font-size: 26px; }
@@ -241,12 +351,14 @@ td.num { font-family: var(--mono); text-align: right; }
     <a href="#/review" data-r="review">Review <span class="n alert" id="n-review"></span></a>
     <a href="#/stale" data-r="stale">Needs re-confirming <span class="n alert" id="n-stale"></span></a>
     <a href="#/agents" data-r="agents">Agents</a>
+    <a href="#/sessions" data-r="sessions">Agent sessions</a>
     <a href="#/connect" data-r="connect">Connect an agent</a>
     <a href="#/status" data-r="status">Factory <span class="n" id="n-fac"></span></a>
     <h6>Knowledge</h6>
     <a href="#/ask" data-r="ask">Ask</a>
     <a href="#/new" data-r="new">What's new</a>
     <a href="#/all" data-r="all">All knowledge <span class="n" id="n-all"></span></a>
+    <a href="#/graph" data-r="graph">Knowledge graph</a>
     <h6>Topics</h6>
     <div class="topics" id="topics"></div>
     <h6></h6>
@@ -265,13 +377,24 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
+let AUTH = null;   // how this factory signs people in: {sign_in: [...], login, keys}
+async function authInfo() {
+  if (AUTH === null) AUTH = await fetch("/api/auth").then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return AUTH;
+}
 async function api(path, opts = {}, text = false) {
-  const headers = {"Content-Type": "application/json"};
+  // X-Distill marks requests from this page; with a sign-in cookie, changes require it.
+  const headers = {"Content-Type": "application/json", "X-Distill": "1"};
   const tok = store.get("distill-token");
   if (tok) headers.Authorization = "Bearer " + tok;
-  const r = await fetch(path, {...opts, headers});
+  const r = await fetch(path, {...opts, headers, credentials: "same-origin"});
   if (r.status === 401) {
-    const t = prompt("API key for distill:");
+    const a = await authInfo();
+    if (a.login && !tok) {   // sign in with the organization's account; no keys
+      location.href = `${a.login}?next=${encodeURIComponent("/" + location.hash)}`;
+      return new Promise(() => {});
+    }
+    const t = prompt(tok ? "That key was refused. API key for distill:" : "API key for distill:");
     if (t) { store.set("distill-token", t); return api(path, opts, text); }
   }
   if (text && r.ok) return r.text();
@@ -339,6 +462,136 @@ function factoryLine(a) {
     + (a.running ? ` Now: <b>${esc(a.running)}</b>.` : "");
 }
 
+// Numbers that count up into place (skipped when people ask for less motion).
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function countUp(root) {
+  $$("[data-n]", root).forEach(b => {
+    const end = Number(b.dataset.n), suffix = b.dataset.s || "";
+    if (calm || !isFinite(end) || end === 0) { b.textContent = (isFinite(end) ? end.toLocaleString() : b.dataset.n) + suffix; return; }
+    const t0 = performance.now(), dur = 700;
+    const step = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      b.textContent = Math.round(end * e).toLocaleString() + suffix; if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+}
+
+async function overview(el) {
+  el.innerHTML = `<div class="sk tall"></div>`;
+  const [m, ag, ts] = await Promise.all([api("/api/status"), api("/api/agents").catch(() => ({callers: []})), api("/api/topics")]);
+  const a = m.auto || {}, units = (m.units_by_status || {}).active || 0, buf = (m.buffer_chunks || {}).pending || 0;
+  const done = (m.buffer_chunks || {}).consolidated || 0, docs = (m.documents || {}).live || 0;
+  const waiting = (m.review_queue || {}).total || 0, readers = ag.callers.length;
+  const answered = m.answers && m.answers.n ? Math.round(100 * (m.answers.answered_rate || 0)) : null;
+  const curating = /sleep/.test(a.running || ""), reading = /ingest/.test(a.running || "");
+  const stat = (n, label, suffix = "") => `<div><b data-n="${n}" data-s="${suffix}">0</b><span>${label}</span></div>`;
+  const step = (no, name, v, on) => `<div class="${on ? "on" : ""}"><span class="tick"></span><div class="no">0${no}</div><div class="nm">${name}</div><div class="v">${v}</div></div>`;
+  el.innerHTML = `
+    <div class="stats">${stat(units, "units of knowledge")}${stat(ts.length, "topics")}${stat(docs, "sources read")}
+      ${stat(readers, "agents & people reading")}${answered === null ? `<div><b>—</b><span>questions answered</span></div>` : stat(answered, "questions answered", "%")}</div>
+    <div class="flow"><svg preserveAspectRatio="none" viewBox="0 0 100 6"><line x1="2" y1="3" x2="98" y2="3" class="${curating || reading ? "run" : ""}"/></svg>
+      ${step(1, "Read", `${docs.toLocaleString()} sources`, reading)}
+      ${step(2, "Buffer", `${buf.toLocaleString()} chunks waiting`, buf > 0 && !curating)}
+      ${step(3, "Curate", curating ? "sleeping now" : `${done.toLocaleString()} chunks curated`, curating)}
+      ${step(4, "Review", `${waiting} waiting for a person`, waiting > 0)}
+      ${step(5, "Agents", `${readers} reading this month`, readers > 0)}</div>`;
+  countUp(el);
+  if (curating || reading) setTimeout(() => { if (document.body.contains(el)) overview(el); }, 15000);
+}
+
+function matrixHtml(topics) {
+  const kinds = ["fact", "procedure", "data_access", "decision", "glossary"];
+  const max = Math.max(1, ...topics.flatMap(t => kinds.map(k => (t.kinds || {})[k] || 0)));
+  const cols = `minmax(110px, 1.4fr) repeat(${kinds.length}, minmax(0, 1fr)) minmax(0, .9fr) minmax(0, .8fr)`;
+  const cell = (n, cls = "") => `<div class="c ${n ? cls : "z"}" style="--v:${n ? (0.18 + 0.62 * n / max).toFixed(2) : 0}">${n || "·"}</div>`;
+  return `<div class="matrix" style="grid-template-columns:${cols}">
+    <div class="h">Topic</div>${kinds.map(k => `<div class="h">${esc(k.replace("_", " "))}</div>`).join("")}<div class="h">Stale</div><div class="h">Brief</div>
+    ${topics.slice(0, 18).map(t => `<a class="t" href="#/topic/${encodeURIComponent(t.topic)}">${esc(t.topic)}</a>
+      ${kinds.map(k => cell((t.kinds || {})[k] || 0)).join("")}${cell(t.stale || 0, "st")}
+      <div class="c ${t.has_brief ? "" : "z"}" style="--v:${t.has_brief ? .5 : 0}">${t.has_brief ? "✓" : "·"}</div>`).join("")}</div>`;
+}
+
+// A small force-directed graph in plain SVG: no library, works offline.
+function graphView(box, data, focus) {
+  const NS = "http://www.w3.org/2000/svg", W = box.clientWidth || 900, H = box.clientHeight || 600;
+  const color = n => n.type === "unit" ? `var(--k-${n.kind})` : n.type === "topic" ? "var(--accent)"
+    : n.type === "person" ? "var(--warn)" : "var(--muted)";
+  const radius = n => n.type === "topic" ? 6 + Math.min(10, Math.sqrt(n.weight || 1) * 2.2)
+    : n.type === "unit" ? 4.5 + Math.min(6, Math.sqrt(n.uses || 0)) : 4;
+  const nodes = data.nodes.map((n, i) => ({...n, x: W / 2 + Math.cos(i) * (60 + (i % 40) * 6), y: H / 2 + Math.sin(i) * (60 + (i % 37) * 6), vx: 0, vy: 0}));
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const edges = data.edges.filter(e => byId[e.source] && byId[e.target]).map(e => ({...e, s: byId[e.source], t: byId[e.target]}));
+  const nbr = {}; edges.forEach(e => { (nbr[e.source] ||= new Set()).add(e.target); (nbr[e.target] ||= new Set()).add(e.source); });
+  const svg = document.createElementNS(NS, "svg"), g = document.createElementNS(NS, "g");
+  svg.appendChild(g); box.appendChild(svg);
+  const tip = Object.assign(document.createElement("div"), {className: "gtip"}); box.appendChild(tip);
+  const elines = edges.map(e => { const l = document.createElementNS(NS, "line"); l.setAttribute("class", "edge " + e.kind.replace(" ", "-")); g.appendChild(l); return l; });
+  const gnodes = nodes.map(n => {
+    const ng = document.createElementNS(NS, "g"); ng.setAttribute("class", "node");
+    const c = document.createElementNS(NS, "circle"); c.setAttribute("r", radius(n)); c.setAttribute("fill", color(n)); ng.appendChild(c);
+    if (n.type === "topic" || n.id === focus) { const t = document.createElementNS(NS, "text"); t.setAttribute("x", radius(n) + 4); t.setAttribute("y", 4); t.textContent = n.label; ng.appendChild(t); }
+    g.appendChild(ng); return ng;
+  });
+  let view = {x: 0, y: 0, k: 1}, alpha = 1, hidden = new Set(), drag = null, pan = null;
+  const apply = () => g.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
+  const draw = () => {
+    edges.forEach((e, i) => { const l = elines[i]; l.setAttribute("x1", e.s.x); l.setAttribute("y1", e.s.y); l.setAttribute("x2", e.t.x); l.setAttribute("y2", e.t.y);
+      l.style.display = hidden.has(e.s.type) || hidden.has(e.t.type) ? "none" : ""; });
+    nodes.forEach((n, i) => { gnodes[i].setAttribute("transform", `translate(${n.x},${n.y})`); gnodes[i].style.display = hidden.has(n.type) ? "none" : ""; });
+  };
+  const tick = () => {
+    const vis = nodes.filter(n => !hidden.has(n.type));
+    for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+      const a = vis[i], b = vis[j]; let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
+      if (d2 > 90000) continue; const f = 900 / d2 * alpha; dx *= f; dy *= f; a.vx += dx; a.vy += dy; b.vx -= dx; b.vy -= dy; }
+    edges.forEach(e => { if (hidden.has(e.s.type) || hidden.has(e.t.type)) return;
+      const want = e.kind === "about" ? 70 : e.kind === "cites" ? 55 : 45, dx = e.t.x - e.s.x, dy = e.t.y - e.s.y, d = Math.hypot(dx, dy) || 1;
+      const f = (d - want) / d * 0.06 * alpha; e.s.vx += dx * f; e.s.vy += dy * f; e.t.vx -= dx * f; e.t.vy -= dy * f; });
+    vis.forEach(n => { n.vx += (W / 2 - n.x) * 0.004 * alpha; n.vy += (H / 2 - n.y) * 0.004 * alpha;
+      if (n !== drag) { n.x += n.vx; n.y += n.vy; } n.vx *= 0.6; n.vy *= 0.6; });
+  };
+  const loop = () => { if (!document.body.contains(svg)) return; if (alpha > 0.02 || drag) { tick(); draw(); alpha *= 0.985; } requestAnimationFrame(loop); };
+  // Settle before the first frame, then frame everything: it opens organised, not tangled.
+  for (let i = 0; i < 320; i++) { tick(); alpha *= 0.985; }
+  const fit = () => {
+    const vis = nodes.filter(n => !hidden.has(n.type)); if (!vis.length) return;
+    const xs = vis.map(n => n.x), ys = vis.map(n => n.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    view.k = Math.max(.3, Math.min(1.6, W / (x1 - x0 + 120), H / (y1 - y0 + 120)));
+    view.x = W / 2 - (x0 + x1) / 2 * view.k; view.y = H / 2 - (y0 + y1) / 2 * view.k; apply();
+  };
+  draw(); fit(); requestAnimationFrame(loop);
+  const highlight = n => {
+    const keep = n ? new Set([n.id, ...(nbr[n.id] || [])]) : null;
+    gnodes.forEach((ng, i) => ng.classList.toggle("dim", !!keep && !keep.has(nodes[i].id)));
+    elines.forEach((l, i) => l.classList.toggle("dim", !!keep && !(edges[i].source === n.id || edges[i].target === n.id)));
+  };
+  const pt = ev => { const r = svg.getBoundingClientRect(); return {x: (ev.clientX - r.left - view.x) / view.k, y: (ev.clientY - r.top - view.y) / view.k}; };
+  gnodes.forEach((ng, i) => {
+    const n = nodes[i];
+    ng.addEventListener("pointerenter", ev => { highlight(n); const deg = (nbr[n.id] || new Set()).size;
+      tip.innerHTML = `<b>${esc(n.label)}</b><span class="muted">${esc(n.type === "unit" ? n.kind.replace("_", " ") : n.type)}${n.connector ? " · " + esc(n.connector) : ""} · ${deg} link${deg === 1 ? "" : "s"}${n.stale ? " · needs re-confirming" : ""}${n.uses ? " · used " + n.uses : ""}</span>`;
+      const r = box.getBoundingClientRect(); tip.style.left = Math.min(r.width - 290, ev.clientX - r.left + 14) + "px"; tip.style.top = (ev.clientY - r.top + 14) + "px"; tip.classList.add("on"); });
+    ng.addEventListener("pointerleave", () => { if (!drag) highlight(null); tip.classList.remove("on"); });
+    ng.addEventListener("pointerdown", ev => { ev.stopPropagation(); drag = n; n.moved = false; svg.setPointerCapture(ev.pointerId); alpha = Math.max(alpha, .3); });
+    ng.addEventListener("click", () => { if (n.moved) return;
+      if (n.type === "unit") location.hash = `#/unit/${encodeURIComponent(n.id)}`;
+      else if (n.type === "topic") location.hash = `#/topic/${encodeURIComponent(n.label)}`; });
+  });
+  svg.addEventListener("pointerdown", ev => { pan = {x: ev.clientX - view.x, y: ev.clientY - view.y}; svg.classList.add("drag"); svg.setPointerCapture(ev.pointerId); });
+  svg.addEventListener("pointermove", ev => { if (drag) { const p = pt(ev); drag.x = p.x; drag.y = p.y; drag.moved = true; draw(); }
+    else if (pan) { view.x = ev.clientX - pan.x; view.y = ev.clientY - pan.y; apply(); } });
+  svg.addEventListener("pointerup", () => { drag = null; pan = null; svg.classList.remove("drag"); });
+  svg.addEventListener("wheel", ev => { ev.preventDefault(); const r = svg.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    const k = Math.max(.25, Math.min(4, view.k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; apply(); }, {passive: false});
+  if (focus && byId[focus]) setTimeout(() => { const n = byId[focus]; view.k = 1.6; view.x = W / 2 - n.x * 1.6; view.y = H / 2 - n.y * 1.6; apply(); highlight(n); }, 1800);
+  return {
+    toggle(type, off) { off ? hidden.add(type) : hidden.delete(type); alpha = Math.max(alpha, .4); draw(); },
+    find(q) { q = q.trim().toLowerCase(); const n = q && nodes.find(x => x.label.toLowerCase().includes(q));
+      highlight(n || null); if (n) { view.x = W / 2 - n.x * view.k; view.y = H / 2 - n.y * view.k; apply(); } },
+  };
+}
+
 // Unit text: escaped, with `inline code` set as code. Nothing else is interpreted.
 const prose = s => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 const kind = k => `<span class="kind ${esc(k)}">${esc(String(k).replace("_", " "))}</span>`;
@@ -371,8 +624,11 @@ const views = {
     const b = await api("/api/inbox");
     const ops = Object.entries(b.review_by_op).map(([op, n]) => plural(n, OPW[op] || op.toLowerCase())).join(", ");
     const byWho = x => `${esc(x.reporter)} · ${esc(ago(x.created_at))}`;
-    el.innerHTML = `<h1>Inbox</h1>
-      <p class="lede state">${factoryLine(b.auto)}</p>
+    el.innerHTML = `<div class="hero"><span class="pill ${b.auto && b.auto.running ? "live" : ""}"><i></i>${b.auto && b.auto.running ? esc(b.auto.running) : "factory idle"}</span>
+        <h1 style="margin-top:12px">What ${esc(ME.org || "the organization")} knows, <em>and what needs you.</em></h1>
+        <p class="lede state">${factoryLine(b.auto)}</p></div>
+      <div id="ov"></div>
+      <h2 style="margin-top:34px">Inbox</h2>
       ${b.auto && b.auto.last_error ? `<div class="note">Last problem: ${esc(b.auto.last_error)}</div>` : ""}
       <section class="sec"><h3>Needs your decision <span class="c ${b.review ? "alert" : ""}">${b.review}</span></h3>
         ${b.review ? `<p>${esc(ops)}: claims the factory may not change on its own. <a href="#/review">Open the review queue</a></p>`
@@ -397,6 +653,7 @@ const views = {
           || `<p class="empty" style="padding:14px 0">Nothing applied automatically in the last 7 days.</p>`}</div></section>
       ${b.stale ? `<section class="sec"><h3>Needs re-confirming <span class="c alert">${b.stale}</span></h3>
         <p>Knowledge past its review date. <a href="#/stale">Confirm or correct it</a></p></section>` : ""}`;
+    overview($("#ov", el)).catch(() => { $("#ov", el).innerHTML = ""; });
     $$(".dis", el).forEach(btn => btn.onclick = async () => { btn.disabled = true; await send(`/api/signals/${btn.dataset.id}/dismiss`); counts(); route(); });
     $$(".ret", el).forEach(btn => btn.onclick = async () => {
       const note = prompt("Why retire it? (kept in the history)"); if (note === null) return;
@@ -476,6 +733,34 @@ const views = {
     show();
   },
 
+  async graph(el, focus) {
+    el.innerHTML = `<h1>Knowledge graph</h1>
+      <p class="lede">Units, the topics they are about, the sources they cite and the people behind them. Drag to move, scroll to zoom, hover to see a node's links, click to open.</p>
+      <div class="gtools" id="gt"></div><div class="gwrap" id="gw"><div class="sk tall" style="margin:20px"></div></div>`;
+    const data = await api("/api/graph");
+    const gw = $("#gw", el); gw.innerHTML = "";
+    if (!data.nodes.length) { gw.innerHTML = `<p class="empty" style="padding:30px">Nothing curated yet: the graph fills in as the factory sleeps.</p>`; return; }
+    const g = graphView(gw, data, focus);
+    gw.insertAdjacentHTML("beforeend", `<div class="gstats">${data.counts.unit} units · ${data.counts.topic} topics · ${data.counts.source} sources · ${data.counts.person} people · ${data.edges.length} links</div>`);
+    const kinds = [["unit", "Units", "var(--k-fact)"], ["topic", "Topics", "var(--accent)"], ["source", "Sources", "var(--muted)"], ["person", "People", "var(--warn)"]];
+    $("#gt", el).innerHTML = kinds.map(([t, l, c]) => `<button class="chip" data-t="${t}"><i style="background:${c}"></i>${l} · ${data.counts[t]}</button>`).join("")
+      + `<input class="f" id="gq" placeholder="Find a node…" style="max-width:220px;margin-left:auto;padding:5px 10px">`;
+    $$(".chip", el).forEach(ch => ch.onclick = () => { ch.classList.toggle("off"); g.toggle(ch.dataset.t, ch.classList.contains("off")); });
+    $("#gq", el).oninput = e => g.find(e.target.value);
+  },
+
+  async sessions(el) {
+    el.innerHTML = `<h1>Agent sessions</h1>
+      <p class="lede">Sessions agents handed to the curator. The curator looks for corrections people made and what turned out to be true; anything it learns waits for a reviewer. Transcripts themselves are never shown to anyone.</p><div id="sl"><div class="sk tall"></div></div>`;
+    const list = await api("/api/sessions");
+    $("#sl", el).innerHTML = list.length ? list.map(x => `<div class="sess"><div class="top2"><b>${esc(x.title)}</b>
+        <span class="pill ${x.status.startsWith("waiting") ? "warn" : ""}"><i></i>${esc(x.status)}</span>
+        <span class="muted small" style="margin-left:auto">${esc(x.agent || "agent")} · ${esc(ago(x.received))}</span></div>
+        ${x.learned.length ? `<div class="rows" style="margin-top:10px">${x.learned.map(l => `<div class="item"><span><span class="op inline ${esc(l.op)}">${esc(l.op)}</span><a href="#/unit/${esc(l.unit)}">${esc(l.title)}</a></span><span class="m">${esc(l.status)}</span></div>`).join("")}</div>`
+          : `<p class="muted small" style="margin:8px 0 0">${x.status.startsWith("waiting") ? "Read on the next sleep." : "Nothing durable learned from it."}</p>`}</div>`).join("")
+      : `<p class="empty">No sessions yet. With the Claude Code plugin (or distill-agent's session hook), finished sessions arrive here.</p>`;
+  },
+
   async ask(el) {
     el.innerHTML = `<h1>Ask ${esc(ME.org || "the organization")}</h1>
       <p class="lede">Answers come from curated knowledge, with sources. If nobody has written it down, you'll see who might know.</p>
@@ -487,6 +772,7 @@ const views = {
     $("#browse", el).innerHTML = (topics.length ? `<h3>Browse by topic</h3><div class="tiles">${topics.map(t =>
       `<a class="tile" href="#/topic/${encodeURIComponent(t.topic)}"><b>${esc(t.topic)}</b>
         <span>${plural(t.units, "unit")}${t.has_brief ? " · brief" : ""}${t.stale ? ` · ${t.stale} stale` : ""}</span></a>`).join("")}</div>` : "")
+      + (topics.length ? `<h3>Coverage</h3><p class="muted small" style="margin-top:-4px">How much is written down per topic and kind; amber marks knowledge due for re-confirming.</p>${matrixHtml(topics)}` : "")
       + (recent.units.length ? `<h3>Recently changed</h3><div class="rows">${recent.units.map(urow).join("")}</div>` : "")
       || `<p class="empty">Nothing here yet. Ingest some sources and run a sleep, or <a href="#/write">write something down</a>.</p>`;
   },
@@ -521,6 +807,8 @@ const views = {
           ${s.quote ? `<blockquote>${prose(s.quote)}</blockquote>` : ""}</li>`).join("")}</ul>
         ${u.history.length ? `<h3>Earlier versions of the world</h3>${u.history.map(h => `<div class="panel" style="margin-bottom:10px">
           <div class="muted small">${esc(h.status)} · from ${day(h.valid_from || h.created_at)}</div><div class="ubody">${prose(h.body)}</div></div>`).join("")}` : ""}
+        <h3>Trace</h3><p class="muted small" style="margin-top:-4px">How this came to be and how it is used.</p>
+        <ol class="trace" id="trace"><div class="sk w60"></div><div class="sk w40"></div></ol>
         <h3>History</h3><ul class="timeline">${(u.commits || []).map(c => `<li><span class="mono muted">${esc(c.date)}</span><span>${esc(c.message)}</span></li>`).join("")
           || `<li><span></span><span class="muted">No recorded history.</span></li>`}</ul>
       </div>
@@ -531,7 +819,17 @@ const views = {
         <dt>Next review</dt>${freshness(u)}
         <dt>Confidence</dt><dd>${Math.round(u.confidence * 100)}%</dd>
         <dt>Id</dt><dd class="mono">${esc(u.id)}</dd>
+        <dt>Connections</dt><dd><a href="#/graph/${encodeURIComponent(u.id)}">Show in the graph</a></dd>
       </dl></aside></div>`;
+    api(`/api/units/${encodeURIComponent(u.id)}/trace`).then(t => {
+      const box = $("#trace", el); if (!box) return;
+      const when = s => s ? String(s).slice(0, 16).replace("T", " ") : "";
+      box.innerHTML = t.events.map(e => `<li data-s="${esc(e.stage)}"><div class="when">${esc(when(e.at))}</div>
+        <div class="what"><span class="stage">${esc(e.stage)}</span>${esc(e.title)}${e.confidence != null ? ` <span class="muted small">· confidence ${Math.round(e.confidence * 100)}%</span>` : ""}${e.held ? ` <span class="lock">· held for review</span>` : ""}</div>
+        ${e.detail && e.stage === "read" ? `<div class="q">${prose(e.detail)}</div>` : e.detail && e.stage !== "version" ? `<div class="muted small">${esc(e.detail)}</div>` : ""}
+        ${e.by && e.stage !== "read" ? `<div class="muted small">by ${who(e.by)}</div>` : ""}</li>`).join("")
+        + (t.usage.length ? `<li data-s="used"><div class="what"><span class="stage">use</span>${t.usage.map(x => `${esc(x.by)} ${esc(x.how)} ×${x.n}`).join(" · ")}</div></li>` : "");
+    }).catch(() => { const box = $("#trace", el); if (box) box.innerHTML = `<li class="muted">No trace available.</li>`; });
     const acts = $("#acts", el), more = $("#more", el);
     const active = u.status === "active" && u.kind !== "brief";
     if (active) acts.insertAdjacentHTML("beforeend", `<button class="btn" id="edit">Correct it</button>`);
@@ -802,10 +1100,14 @@ function highlight() {
 async function route() {
   const {view, arg} = parse();
   highlight();
-  const el = $("#main"); el.innerHTML = "";
+  const el = $("#main"); el.classList.remove("in"); el.innerHTML = `<div class="sk w60"></div><div class="sk"></div><div class="sk w40"></div>`;
   const fn = view === "gaps" ? views.home : (views[view] || views.home);
+  window.scrollTo({top: 0, behavior: calm ? "auto" : "smooth"});
+  // Views replace the skeleton with their own markup; later updates (traces, overview)
+  // land in the live page.
   try { await fn(el, arg); } catch (e) { el.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
-  window.scrollTo(0, 0);
+  [...el.children].slice(0, 14).forEach((c, i) => c.style.setProperty("--i", i));
+  void el.offsetWidth; el.classList.add("in");
 }
 
 function applyTheme(t) {
@@ -834,6 +1136,13 @@ window.addEventListener("hashchange", route);
     $("#org").textContent = ME.org;
     document.title = `${ME.org} · distill`;
     $("#me").textContent = `${ME.name}${ME.reviewer ? " · reviewer" : ""}`;
+    const a = await authInfo();
+    if (a.login && ME.name !== "local") {
+      const out = document.createElement("form");
+      out.method = "post"; out.action = "/auth/logout"; out.style.display = "inline";
+      out.innerHTML = `<button class="iconbtn" title="Sign out">sign out</button>`;
+      $("#me").after(out);
+    }
   } catch (e) { $("#main").innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   counts(); topicsRail(); route();
 })();

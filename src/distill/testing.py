@@ -65,16 +65,22 @@ class ScriptedLLM:
         extract: dict[str, list[dict[str, Any]]] | None = None,
         consolidate: Callable[[dict[str, Any]], ConsolidationOut] | None = None,
         judge: Callable[[str], bool] | None = None,
+        assistant: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self.extract_rules = extract or {}
         self.consolidate_fn = consolidate or default_consolidate
         self.judge_fn = judge or (lambda _user: True)
+        # The operator agent: given the turn's prompt, the next step as a dict
+        # ({"action": ..., "args": {...}, "message": ...}).
+        self.assistant_fn = assistant or (lambda _user: {"action": "reply", "message": "ok"})
         self.calls: Counter[str] = Counter()
 
     def json(self, role: Role, system: str, user: str, schema: type[T], *, purpose: str,
              cache: bool = True, max_tokens: int | None = None) -> T:
         self.calls[purpose] += 1
         out: BaseModel
+        if purpose == "assistant":
+            return schema.model_validate(self.assistant_fn(user))
         if purpose == "extract":
             cands: list[dict[str, Any]] = []
             for label, text in _CHUNK.findall(user):

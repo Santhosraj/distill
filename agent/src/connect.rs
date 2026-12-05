@@ -40,24 +40,49 @@ const PLUGIN_FILES: [(&str, &str); 13] = [
      include_str!("../../src/distill/integrations/claude_code/plugins/distill-key/README.md")),
 ];
 
+// The platforms the factory has setup guides for (src/distill/connect.py), so the list works
+// before signing in. The guides themselves come from the factory: they carry its URL.
+const PLATFORMS: [(&str, &str, bool); 8] = [
+    ("claude-code", "Claude Code", true),
+    ("claude-desktop", "Claude Desktop", true),
+    ("codex", "Codex (CLI and IDE)", false),
+    ("claude-ai", "Claude (claude.ai)", false),
+    ("cursor", "Cursor", false),
+    ("vscode", "VS Code (Copilot agent mode)", false),
+    ("mcp", "Any MCP client", false),
+    ("claude-agent-sdk", "Claude Agent SDK", false),
+];
+
+fn print_platforms<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) {
+    println!("Platforms (distill-agent connect <platform> [--install]):\n");
+    for (name, title, installable) in rows {
+        let inst = if installable { "  (--install)" } else { "" };
+        println!("  {name:<18} {title}{inst}");
+    }
+}
+
 pub fn show(client: &Client, settings: &Settings, platform: Option<&str>) -> Result<(), String> {
-    let d = client.get_json("/api/connect", &[])?;
+    let d = match client.get_json("/api/connect", &[]) {
+        Ok(d) => d,
+        Err(e) if platform.is_none() => {
+            print_platforms(PLATFORMS.into_iter());
+            println!("\nThe setup for each needs the factory ({e}).");
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
     let placeholder = d["placeholder"].as_str().unwrap_or("<your key>").to_string();
     let key = settings.key.clone().unwrap_or_else(|| placeholder.clone());
     let fill = |s: &str| s.replace(&placeholder, &key);
     let guides = d["guides"].as_array().cloned().unwrap_or_default();
     let Some(name) = platform else {
-        println!("Platforms (distill-agent connect <platform> [--install]):\n");
-        for g in &guides {
-            let inst =
-                if g["installable"].as_bool().unwrap_or(false) { "  (--install)" } else { "" };
-            println!(
-                "  {:<18} {}{}",
+        print_platforms(guides.iter().map(|g| {
+            (
                 g["platform"].as_str().unwrap_or(""),
                 g["title"].as_str().unwrap_or(""),
-                inst
-            );
-        }
+                g["installable"].as_bool().unwrap_or(false),
+            )
+        }));
         return Ok(());
     };
     let g = guides.iter().find(|g| g["platform"].as_str() == Some(name)).ok_or_else(|| {
@@ -376,6 +401,14 @@ mod tests {
         assert!(PLUGIN_FILES.iter().any(|(p, _)| p.ends_with("commands/review.md")));
         assert_eq!(manifest["name"], "distill-key");
         assert!(manifest["userConfig"]["key"]["sensitive"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn the_offline_platform_list_matches_the_factory() {
+        let factory = include_str!("../../src/distill/connect.py");
+        for (name, title, _) in PLATFORMS {
+            assert!(factory.contains(&format!("\"{name}\", \"{title}\"")), "{name} drifted");
+        }
     }
 
     #[test]

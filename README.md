@@ -229,6 +229,22 @@ plain words to the factory's own operator agent; every change waits for your `y`
 
 Keys remain for scripts and headless agents (`distill keys add <name>`).
 
+From the Acme demo, with three agents (`claude-code`, `codex` and `support-bot`) connected
+over MCP:
+
+| Connect: setup for each platform, with this factory's URL filled in | What every agent is told at the start of a session |
+|---|---|
+| ![Connect page](docs/images/connect.png) | ![distill-agent context output](docs/images/agent-context.svg) |
+
+| Agents: each agent's tool calls, questions, answer rate and reports | Sessions: a Claude Code session handed to the curator, and the unit it proposed |
+|---|---|
+| ![Agents page](docs/images/agents.png) | ![Sessions page](docs/images/sessions.png) |
+
+In that session, the developer told Claude Code about a deploy freeze that wasn't written
+down. On its next sleep the curator (`qwen3:4b`) turned it into a new unit, "Billing service
+deploy freeze on Fridays after 14:00 UTC". The unit is waiting for a reviewer, like anything
+learned from an agent.
+
 `distill-agent` ([agent/](agent/)) is a ~2 MB Rust program for people's machines. It
 installs the Claude Code plugin (tools, the summary at session start, a skill, and finished
 sessions sent to the curator), sets up Claude Desktop, runs as a local MCP server for

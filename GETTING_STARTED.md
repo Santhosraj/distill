@@ -55,7 +55,7 @@ Or download the binary for your system from
 ### 2. Create your factory
 
 ```sh
-distill init ~/my-knowledge --org "Your name"
+distill init ~/my-knowledge --org "Your name" --model qwen3:4b
 ```
 
 Edit `~/my-knowledge/distill.yaml`:

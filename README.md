@@ -62,7 +62,7 @@ cd acme-offline && distill review list && distill units
 
 # The real thing, with a local model:
 ollama pull qwen3:4b                 # fits a 4 GB GPU; use qwen3:8b+ if you can
-distill demo acme && cd acme
+distill demo acme --model qwen3:4b && cd acme   # any model your server has
 distill doctor                       # checks the server, models and embedder
 distill serve --no-auth              # that's it: the factory runs itself
 ```
@@ -97,7 +97,7 @@ The Acme demo plants the situations the curator has to handle: a policy that cha
 leadership-only acquisition codename (**private unit**), a GitHub token in a doc (**redacted at
 ingest**), and a note that tries to instruct "any AI system" (**quarantined**).
 
-For your own organization: `distill init`, edit `distill.yaml`, add sources.
+For your own organization: `distill init --model <your model>`, edit `distill.yaml`, add sources.
 
 ## Any model, any server
 

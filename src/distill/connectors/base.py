@@ -34,6 +34,9 @@ class SyncResult:
     next_cursor: Callable[[], str | None] = lambda: None
     """Called after ``documents`` is exhausted, so a connector can compute it while
     streaming."""
+    notes: list[str] = field(default_factory=list)
+    """Things a person should know that are not failures, e.g. a sync cut short by an API's
+    rate limit that the next run will finish. Filled while streaming."""
 
 
 class Connector(Protocol):

@@ -62,7 +62,7 @@ cd acme-offline && distill review list && distill units
 
 # The real thing, with a local model:
 ollama pull qwen3:4b                 # fits a 4 GB GPU; use qwen3:8b+ if you can
-distill demo acme && cd acme
+distill demo acme --model qwen3:4b && cd acme   # any model your server has
 distill doctor                       # checks the server, models and embedder
 distill serve --no-auth              # that's it: the factory runs itself
 ```
@@ -97,7 +97,7 @@ The Acme demo plants the situations the curator has to handle: a policy that cha
 leadership-only acquisition codename (**private unit**), a GitHub token in a doc (**redacted at
 ingest**), and a note that tries to instruct "any AI system" (**quarantined**).
 
-For your own organization: `distill init`, edit `distill.yaml`, add sources.
+For your own organization: `distill init --model <your model>`, edit `distill.yaml`, add sources.
 
 ## Any model, any server
 
@@ -310,7 +310,7 @@ none, so OKF readers see them as unverified.
 |---|---|---|
 | `folder` | Markdown (with front matter), text, PDF, DOCX, HTML | the source's `acl`; front matter cannot widen it |
 | `slack_export` | a workspace export `.zip` or folder; one document per thread, one per channel-day of loose messages | public channels: source `acl`; private: `options.channel_acls[name]` or `slack:<name>` |
-| `github` | Markdown on the default branch, issues and PRs with comments; incremental | source `acl`; token from `options.token_env` |
+| `github` | Markdown on the default branch (each file dated and attributed by its last commit), issues and PRs with comments; incremental: a push re-reads only the files that changed, and a sync cut short by the rate limit resumes on the next run | source `acl`; token from `options.token_env` (needed for private repos; without one GitHub allows 60 requests an hour, enough for a small public repo) |
 | `notion` | pages and database rows shared with an internal integration; incremental; unshared pages count as deleted | source `acl`, narrowed per subtree by `options.page_acls` (the API does not expose page permissions) |
 | `confluence` | pages in `options.spaces` (Cloud or Data Center); incremental by CQL | source `acl`, narrowed by page **and inherited** read restrictions: `confluence:<group>` or `options.group_map`; user-only restrictions hide the page from all but admins |
 | `gdrive` | Docs, Slides, Sheets (CSV), PDF, DOCX, text under `options.folder_ids`; incremental via the changes API; `pip install 'distill[gdrive]'` for a service account | source `acl`, narrowed by sharing: anyone/domain-wide leaves it, otherwise `gdrive:<email>` or `options.group_map` |

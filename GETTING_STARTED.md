@@ -55,7 +55,7 @@ Or download the binary for your system from
 ### 2. Create your factory
 
 ```sh
-distill init ~/my-knowledge --org "Your name"
+distill init ~/my-knowledge --org "Your name" --model qwen3:4b
 ```
 
 Edit `~/my-knowledge/distill.yaml`:
@@ -136,6 +136,8 @@ git clone https://github.com/Santhosraj/distill && cd distill/deploy
 # edit factory/distill.yaml (below), then:
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen3:8b
+# then set llm.models.strong: qwen3:8b in factory/distill.yaml (there is no default model)
+# and restart: docker compose restart distill
 ```
 
 Put HTTPS in front of it, for example with Caddy (`distill.example.com { reverse_proxy
@@ -184,11 +186,17 @@ from several sources is readable only by groups allowed by all of them.
 ```yaml
 sources:
   - {name: handbook, type: folder, path: /data/handbook, acl: [staff]}
-  - {name: eng, type: github, options: {repos: [example/platform]}, acl: [staff]}
+  - {name: eng, type: github, options: {repos: [example/platform], token_env: GITHUB_TOKEN},
+     acl: [staff]}
   - {name: wiki, type: confluence, options: {base_url: "https://example.atlassian.net/wiki"},
      acl: [staff]}
   - {name: leadership, type: folder, path: /data/leadership, acl: [leadership]}
 ```
+
+For GitHub, create a fine-grained personal access token limited to those repositories, with
+read-only access to *Contents*, *Issues* and *Pull requests*, and put it in the environment
+as `GITHUB_TOKEN`. Public repositories work without one, at 60 requests an hour. A large first
+sync then finishes over several hours.
 
 Slack (export), Notion, Google Drive and agent session transcripts are also supported. See
 the README for each source's options.

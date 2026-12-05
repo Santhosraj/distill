@@ -313,6 +313,15 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
     def _actor(c: Caller) -> operator.Actor:
         return operator.Actor(c.name, list(c.groups), c.reviewer)
 
+    def used(action: str) -> Any:
+        """Count a direct REST call as a use of ``action``, under the name of the matching MCP
+        tool, so the Agents page sees agents that use HTTP or ``distill-agent`` as well as MCP.
+        The web app's own requests (marked ``X-Distill``) are not counted: it polls."""
+        def count(request: Request, c: Caller = Depends(caller)) -> None:
+            if request.headers.get("x-distill") != "1":
+                app.index.log_call(c.name, action)
+        return Depends(count)
+
     mcp_server: Any = None
     mcp_app: Any = None
     if mcp:
@@ -505,7 +514,7 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         app.index.set_signal_status(signal_id, SignalStatus.DISMISSED)
         return {"status": "dismissed"}
 
-    @api.get("/api/search")
+    @api.get("/api/search", dependencies=[used("search_knowledge")])
     def search(q: str, k: int = 8, raw: bool = False,
                c: Caller = Depends(caller)) -> list[dict[str, Any]]:
         if raw:
@@ -518,7 +527,8 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
 
     # -- for agent platforms: the injected layer and their transcripts ---------------------
 
-    @api.get("/api/context", response_class=PlainTextResponse)
+    @api.get("/api/context", response_class=PlainTextResponse,
+             dependencies=[used("get_context")])
     def context(max_chars: int | None = None, c: Caller = Depends(caller)) -> str:
         """The text to put at the start of an agent's session (system prompt / injected
         context), built for the caller's groups. Changes when the curator sleeps."""
@@ -584,7 +594,7 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         return {"status": "queued" if st.new_or_changed else "unchanged",
                 "chunks": st.chunks, "redacted": st.redactions}
 
-    @api.get("/api/units")
+    @api.get("/api/units", dependencies=[used("list_knowledge")])
     def units(kind: str | None = None, topic: str | None = None,
               status: str = Query("active"), c: Caller = Depends(caller)) -> list[dict[str, Any]]:
         statuses = None if status == "all" else [UnitStatus(status)]
@@ -636,15 +646,16 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         return [{**_unit_out(s.unit, app), "overdue_days": s.overdue_days}
                 for s in stale_units(app, c.groups, owner=owner)]
 
-    @api.get("/api/digest", response_class=PlainTextResponse)
+    @api.get("/api/digest", response_class=PlainTextResponse,
+             dependencies=[used("whats_new")])
     def digest(days: int = 7, c: Caller = Depends(caller)) -> str:
         return build_digest(app, c.groups, days).to_markdown(cfg.org)
 
-    @api.get("/api/topics")
+    @api.get("/api/topics", dependencies=[used("list_topics")])
     def topics(c: Caller = Depends(caller)) -> list[dict[str, Any]]:
         return catalog.topic_index(app, c.groups)
 
-    @api.get("/api/topics/{topic}")
+    @api.get("/api/topics/{topic}", dependencies=[used("browse_topic")])
     def topic(topic: str, kind: str | None = None,
               c: Caller = Depends(caller)) -> dict[str, Any]:
         return catalog.topic_page(app, c.groups, topic, kind)
@@ -674,11 +685,11 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
         """Agent sessions handed to the curator, and what each one led to."""
         return views.sessions(app, c.groups)
 
-    @api.get("/api/experts")
+    @api.get("/api/experts", dependencies=[used("find_experts")])
     def experts(q: str, k: int = 5, c: Caller = Depends(caller)) -> list[dict[str, Any]]:
         return [e.__dict__ for e in find_experts(app, q, c.groups, k=k)]
 
-    @api.get("/api/units/{unit_id}")
+    @api.get("/api/units/{unit_id}", dependencies=[used("get_unit")])
     def unit(unit_id: str, c: Caller = Depends(caller)) -> dict[str, Any]:
         u = app.index.unit(unit_id)
         if u is None or not visible(u.acl, c.groups):
@@ -696,14 +707,14 @@ def create_app(app: App, *, no_auth: bool = False, local_admin: bool = False,
             queue.extend(h.supersedes)
         return {**_unit_out(u, app), "history": history, "commits": app.store.history(u)}
 
-    @api.post("/api/ask")
+    @api.post("/api/ask", dependencies=[used("ask")])
     def ask(body: AskIn, c: Caller = Depends(caller)) -> dict[str, Any]:
         a = answer(app, body.question, c.groups, use_briefs=body.use_briefs, reporter=c.name)
         return {"answer": a.text, "answered": a.answered,
                 "citations": [cit.__dict__ for cit in a.citations],
                 "used_brief": a.used_brief, "latency_ms": a.latency_ms}
 
-    @api.post("/api/flags")
+    @api.post("/api/flags", dependencies=[used("flag_knowledge")])
     def flag(body: FlagIn, c: Caller = Depends(caller)) -> dict[str, str]:
         if body.unit_id:
             u = app.index.unit(body.unit_id)

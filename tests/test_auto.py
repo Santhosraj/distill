@@ -190,6 +190,28 @@ def test_agents_connect_over_http_with_their_own_key(served: App) -> None:
         assert {k["name"] for k in act["keys"]} >= {"coding-agent", "exec-assistant"}
 
 
+def test_agents_that_use_rest_are_counted_like_mcp(served: App) -> None:
+    coder = {"Authorization": "Bearer coder-key"}
+    boss = {"Authorization": "Bearer exec-key"}
+    with TestClient(create_app(served), base_url="http://127.0.0.1:8780") as c:
+        hits = c.get("/api/search", params={"q": "deploy"}, headers=coder).json()
+        assert c.get(f"/api/units/{hits[0]['id']}", headers=coder).status_code == 200
+        assert c.post("/api/flags", json={"what_is_wrong": "Deploys moved to Tuesdays"},
+                      headers=coder).status_code == 200
+        # The web app's own requests are not uses: it polls.
+        c.get("/api/search", params={"q": "deploy"}, headers={**boss, "X-Distill": "1"})
+        # A tool call forwarded by distill-agent's MCP server counts once, not twice.
+        r = c.post("/api/tools/call", headers=boss,
+                   json={"name": "search_knowledge", "arguments": {"query": "deploy"}})
+        assert r.json()["is_error"] is False
+
+        act = c.get("/api/agents", headers={"Authorization": "Bearer review-key"}).json()
+        names = {r["name"]: r for r in act["callers"]}
+        assert names["coding-agent"]["actions"] == {
+            "search_knowledge": 1, "get_unit": 1, "flag_knowledge": 1}
+        assert names["exec-assistant"]["actions"] == {"search_knowledge": 1}
+
+
 def test_inbox_and_retire(served: App) -> None:
     h = {"Authorization": "Bearer review-key"}
     with TestClient(create_app(served), base_url="http://127.0.0.1:8780") as c:

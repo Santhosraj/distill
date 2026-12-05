@@ -136,6 +136,8 @@ git clone https://github.com/Santhosraj/distill && cd distill/deploy
 # edit factory/distill.yaml (below), then:
 docker compose up -d --build
 docker compose exec ollama ollama pull qwen3:8b
+# then set llm.models.strong: qwen3:8b in factory/distill.yaml (there is no default model)
+# and restart: docker compose restart distill
 ```
 
 Put HTTPS in front of it, for example with Caddy (`distill.example.com { reverse_proxy

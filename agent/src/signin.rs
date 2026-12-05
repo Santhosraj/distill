@@ -112,7 +112,17 @@ pub fn login(base: &str, browser: bool) -> Result<SignIn, String> {
     let meta: Value = http
         .get(&format!("{base}/.well-known/oauth-authorization-server"))
         .call()
-        .map_err(|_| format!("{base} does not offer sign-in (no OAuth metadata); use --key"))?
+        .map_err(|e| match e {
+            ureq::Error::Transport(t) => {
+                format!("cannot reach the factory at {base}: {t} -- is `distill serve` running?")
+            }
+            ureq::Error::Status(404, _) => {
+                format!("{base} does not offer sign-in (no OAuth metadata); use --key")
+            }
+            ureq::Error::Status(code, _) => {
+                format!("{base} answered {code} when asked how to sign in")
+            }
+        })?
         .into_json()
         .map_err(|e| e.to_string())?;
     let (authorize, token, register) = (
@@ -258,5 +268,13 @@ mod tests {
         assert_eq!(query_param(&format!("u={}&z=2", enc(s)), "u").as_deref(), Some(s));
         assert_eq!(query_param("code=abc%2Fd&state=s", "code").as_deref(), Some("abc/d"));
         assert_eq!(query_param("a=1", "b"), None);
+    }
+
+    #[test]
+    fn an_unreachable_factory_says_so() {
+        // Nothing listens on port 1.
+        let err = login("http://127.0.0.1:1", false).err().unwrap();
+        assert!(err.starts_with("cannot reach the factory at http://127.0.0.1:1"), "{err}");
+        assert!(err.ends_with("is `distill serve` running?"), "{err}");
     }
 }

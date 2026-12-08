@@ -25,12 +25,12 @@ when you use a local model.
 ### 1. Install (about 10 minutes)
 
 You need Python 3.11+, git, and [Ollama](https://ollama.com) (or any OpenAI-compatible model
-server).
+server). On Windows, tick *Add python.exe to PATH* in the Python installer.
 
 ```sh
 git clone https://github.com/Santhosraj/distill && cd distill
 python -m venv .venv
-.venv/Scripts/activate            # Windows;  source .venv/bin/activate  on macOS/Linux
+.venv\Scripts\activate            # Windows;  source .venv/bin/activate  on macOS/Linux
 pip install -e ".[embed,mcp,server]"
 ollama pull qwen3:4b              # fits a 4 GB GPU; qwen3:8b or larger if you can
 ```
@@ -48,6 +48,8 @@ curl -fsSL https://github.com/Santhosraj/distill/releases/latest/download/instal
 irm https://github.com/Santhosraj/distill/releases/latest/download/install.ps1 | iex
 ```
 
+Then open a new terminal, so the `PATH` change applies.
+
 Or download the binary for your system from
 [Releases](https://github.com/Santhosraj/distill/releases), or build it with
 [Rust](https://rustup.rs): `cd agent && cargo build --release`.
@@ -58,7 +60,9 @@ Or download the binary for your system from
 distill init ~/my-knowledge --org "Your name" --model qwen3:4b
 ```
 
-Edit `~/my-knowledge/distill.yaml`:
+Edit `~/my-knowledge/distill.yaml`. The generated file already has a `sources:` block, an
+`auto:` block, and `auth:` commented out. Replace `sources:`, uncomment `auth:`, and add
+`public_url` under the existing `auto:`, so that it contains:
 
 ```yaml
 sources:
@@ -99,14 +103,28 @@ The first build takes a while on a small local model. Knowledge appears as it go
 ### 4. Connect your agents (2 minutes)
 
 ```sh
-distill-agent login --url http://127.0.0.1:8780                     # browser: Continue
-distill-agent connect claude-code --install --url http://127.0.0.1:8780
+distill-agent login http://127.0.0.1:8780          # browser: Continue
+distill-agent connect claude-code --install
 ```
 
 Then, in Claude Code: `/mcp`, choose **distill**, choose **Authenticate**.
 
 For other platforms, `distill-agent connect` lists every platform, and
 `distill-agent connect codex` prints the setup for Codex.
+
+`local` sign-in only lets in the person at this computer. To let other people use your
+factory, set it up as in [An organization](#an-organization): on a server, behind HTTPS,
+with Google or Microsoft sign-in.
+
+### Common snags
+
+| Problem | Fix |
+|---|---|
+| `distill` is not recognized | The virtual environment isn't active in this terminal. Run `.venv\Scripts\activate` (macOS/Linux: `source .venv/bin/activate`) from the clone. |
+| PowerShell won't run the activate script | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. |
+| `distill-agent` is not recognized | Open a new terminal after installing it. |
+| `distill doctor` can't reach the model server | Start Ollama, and pull the model named in `distill.yaml`. |
+| `distill-agent login` says it can't reach the factory | `distill serve` isn't running, or the URL differs from `auto.public_url`. |
 
 ### 5. Use it
 
@@ -148,6 +166,9 @@ uses (vLLM, an internal gateway ...). distill does not call any hosted model unl
 configure one.
 
 ### 2. Turn on sign-in
+
+Google and Microsoft sign-in are covered by tests but haven't yet been tried with live
+accounts. Please report anything that goes wrong.
 
 Register an OAuth app with your identity provider, with redirect URI
 `https://distill.example.com/auth/callback`:

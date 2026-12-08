@@ -11,6 +11,9 @@ night (or sooner, when enough piles up). **People** step in only where judgment 
 the review gate holds back anything that would change what the organization believes, and the
 web app is their inbox for it.
 
+> **Set it up: [GETTING_STARTED.md](GETTING_STARTED.md)** walks you from install to your agents
+> using it, for just yourself or for a whole organization, with fixes for common snags.
+
 Three principles:
 
 - **Agents read, people decide.** Agents connect over MCP by URL, each with its own key and
@@ -69,6 +72,9 @@ can read it, and which agents used it.
 
 ## Quick start
 
+To try the demo, run the commands below. To set distill up over your own documents, follow
+**[GETTING_STARTED.md](GETTING_STARTED.md)**.
+
 ```bash
 git clone https://github.com/Santhosraj/distill && cd distill
 pip install -e ".[all]"            # or: pip install -e . fastembed mcp fastapi uvicorn
@@ -114,7 +120,8 @@ The Acme demo plants the situations the curator has to handle: a policy that cha
 leadership-only acquisition codename (**private unit**), a GitHub token in a doc (**redacted at
 ingest**), and a note that tries to instruct "any AI system" (**quarantined**).
 
-For your own organization: `distill init --model <your model>`, edit `distill.yaml`, add sources.
+For your own documents or organization: `distill init --model <your model>`, edit
+`distill.yaml`, add sources. [GETTING_STARTED.md](GETTING_STARTED.md) has every step.
 
 ## Any model, any server
 

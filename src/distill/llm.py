@@ -239,8 +239,15 @@ class LLMRouter:
         parts: list[str] = []
         final: dict[str, Any] = {}
         deadline = t0 + ep.cfg.deadline_s
+        # The deadline is checked as chunks arrive, so a server that sends nothing at all (a
+        # stuck runner) would only be stopped by timeout_s. Silence longer than the deadline
+        # already puts the call past it, so cap the wait for each read there too.
+        silence = min(ep.cfg.timeout_s, ep.cfg.deadline_s) if ep.cfg.deadline_s > 0 \
+            else ep.cfg.timeout_s
+        timeout = httpx.Timeout(ep.cfg.timeout_s, read=silence)
         try:
-            with ep.client.stream("POST", path, json={**body, "stream": True}) as r:
+            with ep.client.stream("POST", path, json={**body, "stream": True},
+                                  timeout=timeout) as r:
                 if r.status_code >= 400:
                     text = r.read().decode("utf-8", "replace")
                     if (r.status_code in (400, 422) and schema is not None
@@ -266,6 +273,12 @@ class LLMRouter:
             raise LLMError(f"cannot reach provider {ep.name!r} at {ep.cfg.base_url}. Is it "
                            f"running? For Ollama: `ollama serve`, then `ollama pull {model}`."
                            ) from e
+        except httpx.ReadTimeout as e:
+            # Not LLMTruncated: splitting the batch and retrying would only wait again.
+            raise LLMError(
+                f"provider {ep.name!r} sent nothing for {silence:.0f}s (llm.deadline_s); the "
+                f"model server may be stuck. For Ollama: restart it, then check that "
+                f"`ollama ps` shows {model!r} loaded.") from e
         except httpx.TimeoutException as e:
             raise LLMError(f"provider {ep.name!r} timed out after {ep.cfg.timeout_s}s") from e
         latency = int((time.perf_counter() - t0) * 1000)

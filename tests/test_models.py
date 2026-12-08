@@ -151,3 +151,39 @@ def test_a_runaway_generation_is_stopped_at_the_deadline() -> None:
     router = LLMRouter(cfg, transport=httpx.MockTransport(handler))
     with pytest.raises(LLMTruncated, match="still generating"):
         router.text("strong", "sys", "hi", purpose="answer")
+
+
+def test_a_server_that_sends_nothing_is_given_up_on_at_the_deadline() -> None:
+    """A stuck Ollama accepts the request and never answers. The deadline must still apply,
+    not only the much longer timeout_s, and the error must not look like a too-long answer
+    (that would split the batch and wait again)."""
+    import socket
+    import threading
+    import time
+
+    from distill.errors import LLMError, LLMTruncated
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    done = threading.Event()
+
+    def stay_silent() -> None:
+        conn, _ = server.accept()
+        conn.recv(65536)            # read the request, then say nothing
+        done.wait(10)
+        conn.close()
+
+    threading.Thread(target=stay_silent, daemon=True).start()
+    cfg = LLMConfig(base_url=f"http://127.0.0.1:{port}/v1", api="ollama", timeout_s=30.0,
+                    deadline_s=0.5, models={"strong": "m"})
+    t0 = time.perf_counter()
+    try:
+        with pytest.raises(LLMError, match="sent nothing") as err:
+            LLMRouter(cfg).text("strong", "sys", "hi", purpose="answer")
+    finally:
+        done.set()
+        server.close()
+    assert not isinstance(err.value, LLMTruncated)
+    assert time.perf_counter() - t0 < 10, "waited for timeout_s, not the deadline"

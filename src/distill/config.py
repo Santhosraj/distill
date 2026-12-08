@@ -47,7 +47,9 @@ class ProviderConfig(BaseModel):
     deadline_s: float = 240.0
     """Longest one generation may run (Ollama, streamed). Past it the request is cut off --
     which also stops the server generating -- and treated like a too-long answer (an
-    extraction batch is split and retried). Keeps one runaway reply from stalling the queue."""
+    extraction batch is split and retried). Keeps one runaway reply from stalling the queue.
+    It also caps silence: a server that sends nothing for this long is treated as stuck and
+    the call fails, rather than waiting out ``timeout_s``."""
     extra_body: dict[str, Any] = Field(default_factory=dict)
     """Merged into every request body, for server-specific switches."""
 

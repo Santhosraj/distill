@@ -37,9 +37,9 @@ Three principles:
  agents & people ─► MCP · REST · web · Slack                 ├► 2 extract      every claim must quote its source
         │           briefs → units → raw buffer               │ 3 consolidate  ADD MERGE UPDATE SUPERSEDE CONTRADICT NOOP
         └─► flag_knowledge · unanswered questions ───────────┘ 4 review gate  low-risk auto, the rest to a person
-                                                               5 anticipate   topic briefs + likely Q&A
-                    KNOWLEDGE STORE (git) ◄─────────────────   6 rehearse     probes catch forgetting
-                    one Markdown file per unit                 7 prune        archive what lost its sources
+                                                               5 prune        propose retiring what lost its sources
+                    KNOWLEDGE STORE (git) ◄─────────────────   6 anticipate   topic briefs + likely Q&A
+                    one Markdown file per unit                 7 rehearse     probes catch forgetting
 ```
 
 ### What it looks like

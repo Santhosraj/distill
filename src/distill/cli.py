@@ -38,6 +38,8 @@ export_cli = typer.Typer(no_args_is_help=True, help="Export knowledge to other f
 cli.add_typer(review_cli, name="review")
 cli.add_typer(eval_cli, name="eval")
 cli.add_typer(export_cli, name="export")
+topics_cli = typer.Typer(no_args_is_help=True, help="Keep topic names consistent.")
+cli.add_typer(topics_cli, name="topics")
 train_cli = typer.Typer(no_args_is_help=True,
                         help="Consolidate knowledge into model weights (LoRA).")
 cli.add_typer(train_cli, name="train")
@@ -896,6 +898,34 @@ def slackbot() -> None:
     from .serve.slackbot import run
 
     run(_state["config"])
+
+
+# -- topics ---------------------------------------------------------------------------------
+
+@topics_cli.command("tidy")
+def topics_tidy(apply: bool = typer.Option(
+        False, "--apply", help="Write the changes. Without it, only show them.")) -> None:
+    """Rename and drop topics by the rules new knowledge already follows: no kind names
+    (fact, procedure, glossary ...) or placeholders, one spelling per subject, and
+    topics.aliases / topics.ignore from distill.yaml."""
+    from .auto import factory_lock
+    from .topics import tidy_topics
+
+    with _app() as app, factory_lock(app, "topics tidy (command line)"):
+        rep = tidy_topics(app, apply=apply)
+        for (old, new), n in rep.renamed.most_common():
+            console.print(f"  {old} -> {new}  [dim]({n} units)[/]")
+        for old, n in rep.dropped.most_common():
+            console.print(f"  {old} -> [red]dropped[/]  [dim]({n} units)[/]")
+        verb = "changed" if apply else "would change"
+        console.print(
+            f"{rep.units} units {verb}"
+            + (f", {rep.untopiced} of them left with no topic" if rep.untopiced else "")
+            + (f"; {rep.changes} pending changes" if rep.changes else "")
+            + (f"; {rep.briefs_archived} briefs archived (rewritten at the next sleep)"
+               if rep.briefs_archived else ""))
+        if not apply and rep.units:
+            console.print("[dim]Run again with --apply to write them.[/]")
 
 
 # -- evals ----------------------------------------------------------------------------------

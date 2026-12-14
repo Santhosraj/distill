@@ -900,14 +900,16 @@ def slackbot() -> None:
 
 @eval_cli.command("accuracy")
 def eval_accuracy(as_: str | None = typer.Option(None, "--as")) -> None:
-    """Answer the golden questions and judge them against the expected answers."""
+    """Answer the golden questions (golden.yaml plus approved fixes from flags) and judge
+    them against the expected answers."""
     from .eval.golden import run_accuracy
 
     with _app() as app:
         res = run_accuracy(app, _groups(as_))
         for r in res["items"]:
             mark = "[green]✓[/]" if r["correct"] else "[red]✗[/]"
-            console.print(f"{mark} {r['question']}\n   [dim]{r['answer'][:200]}[/]")
+            origin = "" if r["origin"] == "golden.yaml" else f" [dim]({r['origin']})[/]"
+            console.print(f"{mark} {r['question']}{origin}\n   [dim]{r['answer'][:200]}[/]")
         console.print(f"accuracy {res['accuracy']:.0%} ({res['correct']}/{res['n']})")
 
 

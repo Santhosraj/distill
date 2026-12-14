@@ -227,3 +227,54 @@ def test_llm_ollama_native_protocol() -> None:
     with pytest.raises(LLMTruncated, match="num_ctx"):
         llm.json("strong", "s", "u", ProbeOut, purpose="probe")
     assert LLMConfig(base_url="http://gpu-box:8000/v1").resolved_api() == "openai"
+
+
+def test_a_topic_too_big_for_one_prompt_is_briefed_from_its_most_used_units(app) -> None:  # type: ignore[no-untyped-def]
+    """A topic with more unit text than the model's context holds must not overflow the
+    prompt: the brief is built from the most used units first and says it is partial."""
+    from datetime import timedelta
+
+    from distill.model import Kind, KnowledgeUnit, SourceRef, utcnow
+    from distill.sleep.anticipate import brief_budget, brief_id, refresh_briefs
+
+    now = utcnow()
+    units = [KnowledgeUnit(id=f"ku_big{i:02d}", kind=Kind.FACT, title=f"Price rule {i}",
+                           body=f"Rule {i}: " + "detail " * 60, topics=["bigtopic"],
+                           confidence=0.8,
+                           sources=[SourceRef(uri=f"doc{i}.md", quote="q",
+                                              timestamp=now - timedelta(days=i))])
+             for i in range(30)]
+    for u in units:
+        app.save_unit(u)
+    app.index.log_hits("claude-code", ["ku_big29"], "cited")   # the oldest, but the most used
+    app.cfg.sleep.brief_max_chars = 2500
+
+    prompts: list[str] = []
+    inner = app.llm.json
+
+    def spy(role, system, user, schema, *, purpose, **kw):  # type: ignore[no-untyped-def]
+        if purpose == "brief":
+            prompts.append(user)
+        return inner(role, system, user, schema, purpose=purpose, **kw)
+
+    app.llm.json = spy
+    refresh_briefs(app, {"bigtopic"})
+
+    assert len(prompts) == 1
+    listed = prompts[0].split("Units:\n\n", 1)[1]
+    assert len(listed) <= 2500, "the unit text stays within the budget"
+    assert "This topic has 30 units" in prompts[0]
+    brief = app.index.unit(brief_id("bigtopic", ("everyone",)))
+    assert brief is not None
+    cited = {s.uri.removeprefix("unit:") for s in brief.sources}
+    assert "ku_big29" in cited, "the most used unit is kept"
+    assert "ku_big00" in cited, "then the newest"
+    assert 1 < len(cited) < 30
+    assert "most used and newest of this topic's 30 units" in brief.body
+
+    # Unset, the budget follows the brief model's context window.
+    app.cfg.sleep.brief_max_chars = None
+    app.cfg.llm.num_ctx = 4096
+    small = brief_budget(app)
+    app.cfg.llm.num_ctx = 8192
+    assert 6000 < small < brief_budget(app)

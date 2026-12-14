@@ -74,6 +74,15 @@ def test_api_review_flow(keys: App) -> None:
     assert "$75" in detail["body"] and "$50" in detail["history"][0]["body"]
 
 
+
+def test_review_shows_where_the_evidence_lives(keys: App) -> None:
+    c = TestClient(create_app(keys))
+    sup = next(ch for ch in c.get("/api/changes", headers=_h("lead-key")).json()
+               if ch["op"] == "SUPERSEDE")
+    shown = c.get(f"/api/pending/{sup['id']}", headers=_h("lead-key")).json()
+    sources = shown["proposed"]["sources"]
+    assert sources and all(s["uri"] for s in sources)
+
 def test_api_edit_before_approve(keys: App) -> None:
     c = TestClient(create_app(keys))
     contra = next(ch for ch in c.get("/api/changes", headers=_h("lead-key")).json()

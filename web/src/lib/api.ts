@@ -84,7 +84,7 @@ export type Inbox = {
 export type Pending = { n: number; id: string; op: string; title: string; why: string; confidence: number; source: string; created: string };
 export type ChangeView = {
   id: string; op: string; status: string; why: string; confidence: number; needs_review: boolean;
-  proposed: { id: string; title: string; body: string; kind: string; sources: { title: string; author: string | null; connector: string; quote: string }[] } | null;
+  proposed: { id: string; title: string; body: string; kind: string; sources: { title: string; uri: string; author: string | null; connector: string; quote: string }[] } | null;
   current: { id: string; title: string; body: string }[];
 };
 export type Status = {

@@ -9,7 +9,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { toast } from "sonner";
 import { mutate } from "swr";
-import { ago, Empty, Eyebrow, Kind, Loading, Pill, Prose, Reveal, who } from "@/components/bits";
+import { ago, Empty, Eyebrow, Kind, Loading, Pill, Prose, Reveal, SourcePath, who } from "@/components/bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -168,6 +168,7 @@ function UnitView() {
                 {s.quote && <blockquote className="text-sm italic leading-relaxed">“{s.quote}”</blockquote>}
                 <figcaption className="mt-2 break-all font-mono text-[11px] text-muted-foreground">
                   {s.title || s.uri}{s.author ? ` · ${s.author}` : ""} · {s.connector}{s.timestamp ? ` · ${s.timestamp.slice(0, 10)}` : ""}
+                  <SourcePath uri={s.uri} title={s.title} />
                 </figcaption>
               </figure>
             ))}

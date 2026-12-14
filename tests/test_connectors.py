@@ -83,6 +83,17 @@ def test_folder_front_matter_and_formats(tmp_path: Path) -> None:
     assert meta == {}
 
 
+
+def test_folder_title_is_not_a_table_row(tmp_path: Path) -> None:
+    # A .docx table whose first column is headed "#" reads as "# | Change | Rationale".
+    (tmp_path / "pricing-notes.md").write_text(
+        "# | Change | Rationale\n1 | Raise list price | Steel cost\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text("Intro\n\n# Launch plan\nText.", encoding="utf-8")
+    src = SourceConfig(name="f", path=tmp_path)
+    docs = {d.uri: d for d in FolderConnector(src).sync(None).documents}
+    assert docs["pricing-notes.md"].title == "pricing notes"
+    assert docs["plan.md"].title == "Launch plan"
+
 def _github_transport(tree_sha: str, files: dict[str, str], *, calls: list[str] | None = None,
                       limit_after: int | None = None) -> httpx.MockTransport:
     """A fake GitHub. Blob SHAs follow the content, as in git. ``calls`` records request paths;

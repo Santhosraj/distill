@@ -233,6 +233,14 @@ class SleepConfig(BaseModel):
     retention_drop_threshold: float = 0.15
     """If more than this share of previously passing probes fail after a sleep, the run is
     marked as a retention regression and auto-apply pauses until a reviewer clears it."""
+    max_minutes: float | None = 120
+    """Time for reading (extraction and consolidation) in one sleep. After it, no new batch is
+    started: what is left stays in the buffer for the next sleep, and the sleep goes on to
+    briefs, promotion and rehearsal -- so every sleep finishes, however slow the model. Unset:
+    read until the buffer (or ``max_chunks_per_run``) is done."""
+    max_probes_per_run: int = 30
+    """Most rehearsal probes written in one sleep (one model call each): the units this sleep
+    changed first, then active units that have none yet, so the backlog fills over time."""
 
 
 class LifecycleConfig(BaseModel):
@@ -369,6 +377,9 @@ class AutoConfig(BaseModel):
     reach the knowledge the same day."""
     min_minutes_between_sleeps: float = 60
     """Floor between sleeps (and between retries after a failed one)."""
+    retry_failed_after_minutes: float = 30
+    """After a sleep fails (the model server is down or stuck), wait at least this long before
+    the next one, even when ``min_minutes_between_sleeps`` is shorter."""
     notify_webhook_env: str | None = None
     """Name of an env var holding a webhook URL (Slack, Mattermost, Discord /slack, ...).
     distill posts there when something waits for a person or the factory has a problem."""

@@ -574,6 +574,14 @@ class Index:
             (run_id, utcnow().isoformat(), "running", "{}"),
         )
 
+    def interrupt_runs(self) -> int:
+        """Mark runs still recorded as running as interrupted: their process ended (a restart,
+        a crash, a shutdown) before they could finish. Call only while holding the factory
+        lock, so no live run is touched."""
+        cur = self._x("UPDATE runs SET status='interrupted', finished_at=? WHERE status='running'",
+                      (utcnow().isoformat(),))
+        return cur.rowcount
+
     def finish_run(self, run_id: str, status: str, stats: dict[str, Any]) -> None:
         self._x(
             "UPDATE runs SET finished_at=?, status=?, stats=? WHERE id=?",

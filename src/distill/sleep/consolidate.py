@@ -164,6 +164,16 @@ class Consolidator:
                 break
         return c
 
+    def undecided(self, cand: Candidate, error: str) -> Change:
+        """A candidate the model could not place (its reply timed out or was unusable): kept
+        as its own unit, for a person to check against similar ones. Losing it would be
+        silent; ending the sleep for it would cost every candidate after it."""
+        return self._change(
+            Op.ADD, cand.to_unit(), cand, [],
+            f"The model could not compare this with similar units ({error}). Check it "
+            "against them before approving: it may repeat or replace one.",
+            cand.confidence)
+
     def decide(self, cand: Candidate) -> Change:
         related = self.related(cand)
         if not related:

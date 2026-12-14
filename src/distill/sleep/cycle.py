@@ -7,10 +7,21 @@ marked consolidated together, so a crash loses at most the batch in flight -- an
 extraction is cached, re-running it costs no new model calls for the batches already read.
 A server that is down aborts the run; a batch the model cannot answer in valid JSON is left
 in the buffer for the next run and reported.
+
+Every sleep finishes, however slow the model:
+
+* reading stops starting new batches after ``sleep.max_minutes`` (at least one batch is
+  always read); what is left stays in the buffer for the next sleep, and this one goes on to
+  briefs, promotion and rehearsal;
+* a candidate the model cannot place (a reply that timed out or made no sense) goes to
+  review as an addition instead of ending the run;
+* rehearsal writes at most ``sleep.max_probes_per_run`` probes, so the backlog fills over
+  several sleeps instead of taking one over.
 """
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,7 +38,7 @@ from .anticipate import hot_topics, refresh_briefs
 from .consolidate import Consolidator
 from .extract import candidates_from_signals, extract_adaptive
 from .prune import prune
-from .rehearse import REGRESSION_KEY, RehearsalReport, ensure_probes, rehearse
+from .rehearse import REGRESSION_KEY, RehearsalReport, ensure_probes, probe_queue, rehearse
 from .review import apply_change, needs_review
 from .triage import plan_batches
 
@@ -42,6 +53,11 @@ class SleepReport:
     batches: int = 0
     chunks_read: int = 0
     chunks_skipped: int = 0
+    chunks_left: int = 0
+    """Planned for this sleep but left in the buffer when its reading time ran out."""
+    stopped_for_time: bool = False
+    undecided: int = 0
+    """Candidates the model could not place, sent to review as additions."""
     candidates: int = 0
     ungrounded_dropped: int = 0
     signals_used: int = 0
@@ -72,19 +88,34 @@ def run_sleep(
     briefs: bool = True,
     rehearsal: bool = True,
     progress: Progress | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> SleepReport:
     say = progress or (lambda _m: None)
     run_id = new_id("run")
     rep = SleepReport(run_id=run_id)
+    # Only one curator runs at a time (the factory lock), so a run still marked running was
+    # cut short by a restart or a crash.
+    app.index.interrupt_runs()
     app.index.start_run(run_id)
+    started = clock()
+    budget = app.cfg.sleep.max_minutes
     regression_open = app.index.get_meta(REGRESSION_KEY) is not None
     cons = Consolidator(app, run_id)
     touched_topics: set[str] = set()
     touched_units: set[str] = set()
 
     def handle(cand: Candidate) -> None:
-        change: Change = cons.decide(cand)
-        change.needs_review = needs_review(app, change, regression_open)
+        try:
+            change: Change = cons.decide(cand)
+            change.needs_review = needs_review(app, change, regression_open)
+        except LLMError as e:
+            if is_outage(e):
+                raise
+            log.warning("consolidation undecided; held for review", title=cand.title,
+                        error=str(e))
+            change = cons.undecided(cand, str(e))
+            change.needs_review = True
+            rep.undecided += 1
         rep.ops[change.op.value] += 1
         if change.op == Op.NOOP:
             change.status = ChangeStatus.APPLIED
@@ -116,6 +147,12 @@ def run_sleep(
             f"{len(plan.skipped)} skipped as trivial")
 
         for i, batch in enumerate(plan.batches, 1):
+            if i > 1 and budget is not None and clock() - started >= budget * 60:
+                rep.stopped_for_time = True
+                rep.chunks_left = sum(len(b) for b in plan.batches[i - 1:])
+                say(f"extract: reading time ({budget:g} min) is up; {rep.chunks_left} chunks "
+                    "wait for the next sleep")
+                break
             say(f"extract: batch {i}/{len(plan.batches)} ({len(batch)} chunks)")
             try:
                 cands, dropped = extract_adaptive(app, batch, say)
@@ -165,8 +202,8 @@ def run_sleep(
 
         if rehearsal:
             say("rehearse: generating probes and checking retention")
-            new_units = [u for u in (app.index.unit(i) for i in touched_units) if u is not None]
-            rep.probes_created = ensure_probes(app, [u for u in new_units if u.status == "active"])
+            rep.probes_created = ensure_probes(
+                app, probe_queue(app, touched_units, app.cfg.sleep.max_probes_per_run))
             rep.rehearsal = rehearse(app, run_id, touched_units)
     except Exception as e:
         rep.errors.append(f"{type(e).__name__}: {e}")

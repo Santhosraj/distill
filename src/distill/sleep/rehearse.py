@@ -21,7 +21,7 @@ import structlog
 from ..app import App
 from ..errors import LLMError
 from ..llm import is_outage
-from ..model import ADMIN, Kind, KnowledgeUnit, new_id
+from ..model import ADMIN, Kind, KnowledgeUnit, UnitStatus, new_id
 from ..prompts import JUDGE_SYSTEM, PROBE_SYSTEM, JudgeOut, ProbeOut
 from ..serve.answer import answer
 
@@ -44,6 +44,32 @@ class RehearsalReport:
     @property
     def pass_rate(self) -> float:
         return self.passed / self.sampled if self.sampled else 0.0
+
+
+def probe_queue(app: App, touched: set[str], limit: int) -> list[KnowledgeUnit]:
+    """The units to write probes for in one sleep, at most ``limit``: those it changed, then
+    active units with no current probe, newest first. A slow model writes a few each night
+    instead of spending a sleep on hundreds; the backlog fills over time."""
+    current = {(p["unit_id"], p["unit_version"]) for p in app.index.active_probes()}
+
+    def wanted(u: KnowledgeUnit) -> bool:
+        return (u.kind != Kind.BRIEF and u.status == UnitStatus.ACTIVE
+                and (u.id, u.version) not in current)
+
+    out: dict[str, KnowledgeUnit] = {}
+    for uid in sorted(touched):
+        u = app.index.unit(uid)
+        if u is not None and wanted(u) and len(out) < limit:
+            out[u.id] = u
+    if len(out) < limit:
+        backlog = sorted(app.index.units(statuses=[UnitStatus.ACTIVE]),
+                         key=lambda u: u.updated_at, reverse=True)
+        for u in backlog:
+            if len(out) >= limit:
+                break
+            if u.id not in out and wanted(u):
+                out[u.id] = u
+    return list(out.values())
 
 
 def ensure_probes(app: App, units: list[KnowledgeUnit]) -> int:

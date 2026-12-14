@@ -321,18 +321,29 @@ auto:
   sleep_when_buffer: 150         # ...or sooner, once this many chunks wait
   sleep_when_flags: 3            # ...or once this many corrections are open
   min_minutes_between_sleeps: 60
+  retry_failed_after_minutes: 30 # after a failed sleep, wait at least this long
   notify_webhook_env: DISTILL_WEBHOOK   # Slack/Mattermost-style incoming webhook
   public_url: https://distill.acme.internal
+sleep:
+  max_minutes: 120               # reading time per sleep; the rest waits for the next one
+  max_probes_per_run: 30         # rehearsal probes written per sleep
 ```
 
 One process does it all (`distill serve`; `--no-auto` turns the schedule off). A sleep that
 was missed while the server was down runs when it comes back. A source that fails is reported
 and skipped, the others still run. A model server that is down fails the sleep, which is
-retried after `min_minutes_between_sleeps`. People hear about it by webhook — once, not every
-ten minutes — and whenever a sleep leaves something that needs a decision:
+retried after `retry_failed_after_minutes` (or `min_minutes_between_sleeps`, if longer).
+People hear about it by webhook — once, not every ten minutes — and whenever a sleep leaves
+something that needs a decision:
 
 > *Acme knowledge*: 1 contradiction, 1 replacement need a person's decision (2 waiting in
 > total). Agents and people asked 3 questions nothing written down answers yet.
+
+Every sleep finishes, however slow the model. Reading stops starting new batches after
+`sleep.max_minutes`; what is left stays in the buffer for the next sleep, and this one goes on
+to briefs, promotion and rehearsal. A candidate the model cannot place (a reply that timed out
+or made no sense) goes to review as an addition instead of ending the run. A run cut short by
+a restart is recorded as interrupted.
 
 Only one ingest or sleep runs per data folder at a time, across processes: the server and a
 `distill sleep` typed at a terminal take the same OS file lock, which a crash releases.

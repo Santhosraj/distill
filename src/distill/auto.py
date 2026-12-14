@@ -108,6 +108,7 @@ class FactoryState:
     open_fixes: int
     """Open flags that carry a suggested correction."""
     has_units: bool
+    last_sleep_failed: bool = False
 
 
 def last_scheduled(cfg: AutoConfig, now: datetime) -> datetime | None:
@@ -134,6 +135,9 @@ def plan(cfg: AutoConfig, st: FactoryState) -> tuple[bool, str | None]:
     if st.last_sleep is not None and (
             st.now - st.last_sleep < timedelta(minutes=cfg.min_minutes_between_sleeps)):
         return ingest_due, None
+    if st.last_sleep_failed and st.last_sleep is not None and (
+            st.now - st.last_sleep < timedelta(minutes=cfg.retry_failed_after_minutes)):
+        return ingest_due, None       # the model server is likely still down: don't hammer it
     slot = last_scheduled(cfg, st.now)
     if slot is not None and (st.pending_chunks or st.open_fixes or st.has_units) and (
             st.last_sleep is None or st.last_sleep < slot):
@@ -157,6 +161,7 @@ def read_state(app: App, now: datetime | None = None) -> FactoryState:
         now=now or utcnow(),
         last_ingest=_parse(app.index.get_meta("last_ingest_at")),
         last_sleep=_parse(runs[0]["started_at"]) if runs else None,
+        last_sleep_failed=bool(runs) and runs[0]["status"] == "failed",
         pending_chunks=app.index.count_chunks().get("pending", 0),
         open_fixes=fixes,
         has_units=sum(app.index.count_units().values()) > 0,

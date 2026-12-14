@@ -729,7 +729,9 @@ def serve(
     else:
         console.print("  factory  automation off: run `distill ingest` / `distill sleep` "
                       "yourself")
-    uvicorn.run(api, host=bind, port=port or cfg.serve.port, log_level="warning")
+    from .serve.loop import LOOP
+
+    uvicorn.run(api, host=bind, port=port or cfg.serve.port, log_level="warning", loop=LOOP)
 
 
 def automation_now() -> Any:

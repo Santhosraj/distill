@@ -234,3 +234,68 @@ def test_review_queue_counts_in_status(slept_app: App) -> None:
     assert m["units_by_status"]["active"] > 5
     pending = slept_app.index.changes(status=ChangeStatus.PENDING)
     assert {c.op for c in pending if c.needs_review} >= {Op.SUPERSEDE, Op.CONTRADICT}
+
+
+def _fail_next_accept(loop: asyncio.AbstractEventLoop) -> None:
+    """Make the server's next accept fail the way a client that drops mid-handshake makes it
+    fail on Windows (WinError 64), whichever kind of asyncio loop it is."""
+    err = OSError(22, "The specified network name is no longer available")
+    proactor = getattr(loop, "_proactor", None)
+    if proactor is not None:
+        real_accept = proactor.accept
+        state = {"failed": False}
+
+        def accept(sock):  # type: ignore[no-untyped-def]
+            if state["failed"]:
+                return real_accept(sock)
+            state["failed"] = True
+            fut = loop.create_future()
+            fut.set_exception(err)
+            return fut
+
+        proactor.accept = accept
+        return
+    if not hasattr(loop, "_accept_connection"):
+        pytest.skip("not an asyncio loop whose accept can be made to fail (uvloop?)")
+    real = loop._accept_connection  # type: ignore[attr-defined]
+    failed: list[bool] = []
+
+    def accept_connection(*a, **kw):  # type: ignore[no-untyped-def]
+        if not failed:
+            failed.append(True)
+            raise err
+        return real(*a, **kw)
+
+    loop._accept_connection = accept_connection  # type: ignore[attr-defined]
+
+
+def test_the_server_keeps_listening_after_an_accept_fails() -> None:
+    """One failed accept used to close the listening socket on Windows: the factory kept
+    curating while every connection to it was refused until a restart."""
+    from distill.serve.loop import event_loop
+
+    loop = event_loop()
+    errors: list[str] = []
+    loop.set_exception_handler(lambda _l, ctx: errors.append(str(ctx.get("message"))))
+    _fail_next_accept(loop)
+
+    async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        w.write(b"ok")
+        await w.drain()
+        w.close()
+
+    async def main() -> list[bytes]:
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        got = []
+        for _ in range(2):
+            r, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
+            got.append(await asyncio.wait_for(r.read(), 5))
+            w.close()
+        server.close()
+        return got
+
+    try:
+        assert loop.run_until_complete(main()) == [b"ok", b"ok"]
+    finally:
+        loop.close()

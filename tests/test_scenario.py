@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from distill.app import App
+from distill.connectors.base import make_connector
 from distill.model import (
     ADMIN,
     EVERYONE,
@@ -24,7 +25,8 @@ from distill.sleep.cycle import run_sleep
 from distill.sleep.review import approve, reject
 from distill.store.search import search_chunks, search_units
 from distill.testing import ScriptedLLM
-from distill.wake.ingest import ingest
+from distill.wake.ingest import IngestStats, ingest, ingest_document
+from distill.wake.scrub import scrub
 
 
 def _by_title(app: App, title: str, status: UnitStatus | None = UnitStatus.ACTIVE):
@@ -55,6 +57,35 @@ def test_reingest_unchanged_is_free(app: App) -> None:
     again = {s.source: s for s in ingest(app)}
     assert again["docs"].new_or_changed == 0
     assert again["docs"].unchanged == 8
+
+
+
+def test_title_only_change_is_not_read_again(app: App) -> None:
+    ingest(app)
+    src = next(s for s in app.cfg.sources if s.name == "docs")
+    doc = next(iter(make_connector(src).sync(None).documents))
+    doc.text, _ = scrub(doc.text)
+    def chunks() -> list[tuple[str, str]]:
+        return [(r["id"], r["status"]) for r in app.index._q(
+            "SELECT id, status FROM chunks WHERE doc_id=? ORDER BY ord", (doc.id,))]
+
+    before = chunks()
+    assert before
+    renamed = doc.model_copy(update={"title": "A better title"})
+    st = IngestStats(source="docs")
+    ingest_document(app, renamed, st)
+    # Same text: the title is updated in place and nothing is chunked or read again.
+    assert (st.retitled, st.new_or_changed, st.chunks) == (1, 0, 0)
+    assert app.index.doc_title(doc.id) == "A better title"
+    assert chunks() == before
+    again = IngestStats(source="docs")
+    ingest_document(app, renamed.model_copy(), again)
+    assert again.unchanged == 1
+    # A change to the text still reads the document again.
+    edited = renamed.model_copy(update={"text": renamed.text + "\nOne more line."})
+    third = IngestStats(source="docs")
+    ingest_document(app, edited, third)
+    assert (third.retitled, third.new_or_changed) == (0, 1)
 
 
 def test_duplicate_procedure_merges(slept) -> None:

@@ -74,7 +74,8 @@ def _short_unit(u: Any) -> dict[str, Any] | None:
         return None
     return {"id": u.id, "kind": u.kind.value, "title": u.title, "body": u.body,
             "topics": u.topics, "acl": u.acl, "status": u.status.value, "version": u.version,
-            "sources": [{"title": s.title or s.uri, "author": s.author, "connector": s.connector,
+            "sources": [{"title": s.title or s.uri, "uri": s.uri, "author": s.author,
+                         "connector": s.connector,
                          "quote": s.quote[:240]} for s in u.sources[:3]]}
 
 

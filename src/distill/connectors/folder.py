@@ -164,7 +164,9 @@ class FolderConnector:
             else ({}, text)
         title = str(meta.get("title") or "")
         if not title:
-            m = re.search(r"^#\s+(.+)$", text, re.M)
+            # Not a table row: a .docx table whose first column is headed "#" reads as
+            # "# | Change | Rationale", which is no title.
+            m = re.search(r"^#\s+([^|\s].*)$", text, re.M)
             title = m.group(1).strip() if m else path.stem.replace("-", " ").replace("_", " ")
         mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
         updated = _as_datetime(meta.get("updated") or meta.get("date")) or mtime

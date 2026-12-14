@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { toast } from "sonner";
 import { mutate } from "swr";
-import { ago, Diff, Empty, Eyebrow, Kind, Loading, Op, PageHead, Prose } from "@/components/bits";
+import { ago, Diff, Empty, Eyebrow, Kind, Loading, Op, PageHead, Prose, SourcePath } from "@/components/bits";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { type ChangeView, type Me, type Pending, send, useApi } from "@/lib/api";
@@ -112,6 +112,7 @@ function Detail({ id, reviewer, onDone, nav }: {
                 <blockquote className="text-sm italic leading-relaxed">“{s.quote}”</blockquote>
                 <figcaption className="mt-2 font-mono text-[11px] text-muted-foreground">
                   {s.title}{s.author ? ` · ${s.author}` : ""} · {s.connector}
+                  <SourcePath uri={s.uri} title={s.title} />
                 </figcaption>
               </figure>
             ))}

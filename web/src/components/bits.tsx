@@ -89,6 +89,20 @@ export function PageHead({ eyebrow, title, lede, children }: { eyebrow?: string;
   );
 }
 
+/** Where a source lives, shown under its title: a link for a web address, plain text for a
+ *  file path (browsers will not open local files from a page). */
+export function SourcePath({ uri, title }: { uri: string; title?: string | null }) {
+  if (!uri || uri === title) return null;
+  if (/^https?:\/\//i.test(uri)) {
+    return (
+      <a href={uri} target="_blank" rel="noreferrer" className="mt-0.5 block break-all underline-offset-2 hover:text-foreground hover:underline">
+        {uri}
+      </a>
+    );
+  }
+  return <span className="mt-0.5 block break-all">{uri}</span>;
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-dashed px-6 py-8 text-center text-sm text-muted-foreground">{children}</div>;
 }

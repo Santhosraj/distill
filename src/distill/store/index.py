@@ -235,6 +235,10 @@ class Index:
 
     # -- documents & buffer -----------------------------------------------------------------
 
+    def doc_title(self, doc_id: str) -> str | None:
+        rows = self._q("SELECT title FROM documents WHERE id=?", (doc_id,))
+        return str(rows[0]["title"]) if rows else None
+
     def doc_hash(self, doc_id: str) -> tuple[str, bool] | None:
         rows = self._q("SELECT content_hash, deleted FROM documents WHERE id=?", (doc_id,))
         return (str(rows[0]["content_hash"]), bool(rows[0]["deleted"])) if rows else None

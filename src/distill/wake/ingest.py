@@ -30,6 +30,8 @@ class IngestStats:
     seen: int = 0
     new_or_changed: int = 0
     unchanged: int = 0
+    retitled: int = 0
+    """Documents whose title alone changed: updated in place, not read again."""
     deleted: int = 0
     chunks: int = 0
     redactions: int = 0
@@ -48,6 +50,16 @@ def ingest_document(app: App, doc: RawDocument, st: IngestStats) -> None:
     if prior is not None and prior[0] == doc.content_hash and not prior[1]:
         st.unchanged += 1
         return
+    if prior is not None and not prior[1]:
+        old_title = app.index.doc_title(doc.id)
+        if old_title is not None and old_title != doc.title and \
+                doc.model_copy(update={"title": old_title}).content_hash == prior[0]:
+            # Only the title changed (a front-matter edit, or a better rule for finding
+            # titles): the text, its chunks and everything learned from them are the same,
+            # so update the title and do not have the curator read it all again.
+            app.index.upsert_document(doc)
+            st.retitled += 1
+            return
     pieces = chunk_text(doc.text, app.cfg.chunk.size_chars, app.cfg.chunk.overlap_chars)
     chunks = [
         Chunk(

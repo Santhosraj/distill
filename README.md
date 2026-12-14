@@ -415,7 +415,8 @@ the access settings and the next sync re-reads everything so the new lists apply
 
 ## Measuring it
 
-- `distill eval accuracy`: judge answers to `golden.yaml` against expected answers.
+- `distill eval accuracy`: judge answers against expected ones: the questions in
+  `golden.yaml`, plus every approved fix that came from a flag.
 - `distill eval efficiency`: the same questions with and without briefs, comparing prompt
   tokens, latency and accuracy (the sleep-time-compute trade-off, on your own data).
 - `distill status`: buffer, units, review queue, open gaps, freshness, retention and model usage.

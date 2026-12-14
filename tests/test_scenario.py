@@ -272,3 +272,69 @@ def test_merge_guards_keep_knowledge(app: App, llm: ScriptedLLM) -> None:
     for u in app.index.units():
         if u.title == "Travel meal reimbursement limit":
             assert "$50" in u.body or "$75" in u.body
+
+
+def test_golden_set_accuracy_and_efficiency(slept, llm: ScriptedLLM) -> None:
+    """`distill eval accuracy` answers every golden question, has the judge compare each
+    answer with the expected one, and records the run; `eval efficiency` answers twice, with
+    and without briefs."""
+    from distill.eval.golden import run_accuracy, run_efficiency
+
+    app, _, _ = slept
+    judged: list[str] = []
+    llm.judge_fn = lambda user: judged.append(user) or True
+    res = run_accuracy(app, [EVERYONE])
+    assert res["n"] == 4 and res["correct"] == 4 and res["accuracy"] == 1.0
+    assert all(i["origin"] == "golden.yaml" for i in res["items"])
+    assert any("make deploy-billing" in u for u in judged), "the expected answer is the reference"
+    assert app.index.eval_runs("accuracy")[0]["kind"] == "accuracy"
+
+    llm.judge_fn = lambda _user: False
+    assert run_accuracy(app, [EVERYONE], record=False)["accuracy"] == 0.0
+
+    eff = run_efficiency(app, [EVERYONE])
+    assert eff["n"] == 4
+    assert eff["without_briefs"]["brief_hit_rate"] == 0
+    assert eff["with_briefs"]["avg_prompt_tokens"] is not None
+    assert app.index.eval_runs("efficiency")
+
+
+def test_an_approved_fix_from_a_flag_joins_the_golden_set(slept) -> None:
+    """A mistake someone reported, once a reviewer approves its fix, is checked by every later
+    `distill eval accuracy` -- until the corrected unit itself is retired."""
+    from distill.eval.golden import from_flags, golden_set
+
+    app, _, _ = slept
+    assert from_flags(app) == []
+    oncall = _by_title(app, "Platform on-call rotation")[0]
+    app.index.add_signal(Signal(
+        kind=SignalKind.FLAG, text="On-call now changes on Tuesdays", unit_id=oncall.id,
+        suggested_update="The platform on-call rotation changes every Tuesday at 10:00 UTC.",
+        reporter="agent:support-bot"))
+    run_sleep(app)
+    pending = next(c for c in app.index.changes(status=ChangeStatus.PENDING) if c.signal_id)
+    assert from_flags(app) == [], "not before a reviewer approves it"
+    approve(app, pending.id, "platform-lead")
+
+    items = from_flags(app)
+    assert len(items) == 1
+    item = items[0]
+    assert item.origin == f"flag {pending.signal_id}"
+    assert "Tuesday" in item.expected and item.groups == [EVERYONE]
+    assert item in golden_set(app) and len(golden_set(app)) == 5
+
+    fixed = app.index.unit(pending.unit.id)  # type: ignore[union-attr]
+    assert fixed is not None
+    app.save_unit(fixed.model_copy(update={"status": UnitStatus.ARCHIVED,
+                                           "version": fixed.version + 1}))
+    assert from_flags(app) == [], "a retired unit no longer sets the expected answer"
+
+
+def test_no_golden_set_says_how_to_get_one(slept, acme_dir: Path) -> None:
+    from distill.errors import ConfigError
+    from distill.eval.golden import run_accuracy
+
+    app, _, _ = slept
+    (acme_dir / "golden.yaml").unlink()
+    with pytest.raises(ConfigError, match="approve a fix that came from a flag"):
+        run_accuracy(app, [EVERYONE])

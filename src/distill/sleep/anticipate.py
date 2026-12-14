@@ -8,6 +8,9 @@ so most answers need one small context instead of re-deriving the topic from a d
 A brief is built per (topic, audience): units are grouped by their exact access list and a
 brief only ever summarises units sharing one, so a brief can never reveal a private unit to
 the readers of a public one.
+
+A topic with more units than fit the model's context window is briefed from its most used and
+newest units (:func:`brief_budget`), and the brief says how many of the topic's units it covers.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from typing import Any
 import structlog
 
 from ..app import App
-from ..errors import LLMError
+from ..errors import ConfigError, LLMError
 from ..llm import is_outage
 from ..model import Kind, KnowledgeUnit, SourceRef, UnitStatus, sha256, utcnow
 from ..prompts import BRIEF_SYSTEM, BriefOut
@@ -31,6 +34,52 @@ _NON_BRIEF = [k.value for k in Kind if k != Kind.BRIEF]
 
 def brief_id(topic: str, acl: tuple[str, ...]) -> str:
     return "br_" + sha256(f"{topic}|{','.join(acl)}")[:12]
+
+
+_RESERVED_TOKENS = 1536   # the instructions, the questions asked, and the answer
+_CHARS_PER_TOKEN = 3      # conservative for English prose; code and ids run denser
+
+
+def brief_budget(app: App) -> int:
+    """Characters of unit text one brief prompt may carry: ``sleep.brief_max_chars``, or
+    what fits the brief model's context window beside the instructions and the answer."""
+    if app.cfg.sleep.brief_max_chars:
+        return app.cfg.sleep.brief_max_chars
+    llm = app.cfg.llm
+    try:
+        num_ctx = llm.provider(llm.models[llm.role_for("strong", "brief")].provider).num_ctx
+    except ConfigError:   # no model named (a scripted model in tests): the default server's
+        num_ctx = llm.num_ctx
+    return max(2000, (num_ctx - _RESERVED_TOKENS) * _CHARS_PER_TOKEN)
+
+
+def _entry(u: KnowledgeUnit) -> str:
+    d = u.newest_source_date()
+    return (f"[{u.id}] ({u.kind.value}" + (f", as of {d:%Y-%m-%d}" if d else "")
+            + f") {u.title}\n{u.body}")
+
+
+def _fit(units: list[KnowledgeUnit], demand: dict[str, float],
+         budget: int) -> list[tuple[KnowledgeUnit, str]]:
+    """The units that fit ``budget``, most used first, then newest: a topic too big for one
+    prompt is briefed from what people actually reach for. One oversized unit is cut rather
+    than leaving the brief empty."""
+    def newest(u: KnowledgeUnit) -> float:
+        d = u.newest_source_date()
+        return d.timestamp() if d else 0.0
+
+    ranked = sorted(units, key=lambda u: (-demand.get(u.id, 0.0), -newest(u), u.id))
+    chosen: list[tuple[KnowledgeUnit, str]] = []
+    used = 0
+    for u in ranked:
+        text = _entry(u)
+        if used + len(text) + 2 > budget:
+            if chosen:
+                continue          # a smaller unit further down may still fit
+            text = text[: budget - 1] + "…"
+        chosen.append((u, text))
+        used += len(text) + 2
+    return sorted(chosen, key=lambda c: c[0].id)
 
 
 def _answered_questions(app: App) -> list[dict[str, Any]]:
@@ -95,6 +144,8 @@ def refresh_briefs(app: App, topics: set[str]) -> list[KnowledgeUnit]:
     written: list[KnowledgeUnit] = []
     questions = _answered_questions(app)
     briefs = _brief_units(app)
+    budget = brief_budget(app)
+    use = app.index.demand(utcnow() - timedelta(days=app.cfg.context.window_days))
     counts = {t: len(app.index.units(kinds=_NON_BRIEF, topic=t)) for t in topics if t}
     demand = {t: len(_asked_about(questions, {u.id for u in app.index.units(
         kinds=_NON_BRIEF, topic=t)}, briefs)) for t in counts}
@@ -113,15 +164,20 @@ def refresh_briefs(app: App, topics: set[str]) -> list[KnowledgeUnit]:
                         "status": UnitStatus.ARCHIVED, "version": existing.version + 1,
                         "updated_at": utcnow()}))
                 continue
-            units = sorted(units, key=lambda u: u.id)
-            listing = "\n\n".join(
-                f"[{u.id}] ({u.kind.value}"
-                + (f", as of {d:%Y-%m-%d}" if (d := u.newest_source_date()) else "")
-                + f") {u.title}\n{u.body}"
-                for u in units
-            )
+            total = len(units)
+            fitted = _fit(units, use, budget)
+            units = [u for u, _ in fitted]
+            listing = "\n\n".join(text for _, text in fitted)
             asked = _asked_about(questions, {u.id for u in units}, briefs)[:8]
-            user = f"Topic: {topic}\n\nUnits:\n\n{listing}"
+            partial = len(units) < total
+            if partial:
+                log.info("brief from part of a large topic", topic=topic, units=len(units),
+                         of=total)
+            user = f"Topic: {topic}\n\n" + (
+                f"This topic has {total} units, too many for one briefing. These are the "
+                f"{len(units)} most used and newest. Summarize what they say and do not "
+                f"claim to cover the whole topic.\n\n" if partial else "") + (
+                f"Units:\n\n{listing}")
             if asked:
                 user += ("\n\nQuestions people and agents actually asked about this topic "
                          "recently. Include the ones these units answer among the likely "
@@ -144,6 +200,9 @@ def refresh_briefs(app: App, topics: set[str]) -> list[KnowledgeUnit]:
                 for q in out.questions
             )
             body = out.summary.strip() + (f"\n\n## Likely questions\n\n{qa}" if qa else "")
+            if partial:
+                body += (f"\n\n_Built from the {len(units)} most used and newest of this "
+                         f"topic's {total} units. For anything else, search the topic._")
             brief = KnowledgeUnit(
                 id=bid, kind=Kind.BRIEF, title=f"Brief: {topic}", body=body, topics=[topic],
                 sources=[SourceRef(uri=f"unit:{u.id}", title=u.title,

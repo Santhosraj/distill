@@ -224,6 +224,11 @@ class SleepConfig(BaseModel):
     many questions answered from it arrived since its brief was written. Precompute where
     the questions actually are (sleep-time compute pays off when queries are predictable)."""
     max_briefs_per_run: int = 8
+    brief_max_chars: int | None = None
+    """Most unit text put into one brief prompt. A topic with more is briefed from its most
+    used and newest units, and the brief says how many of the topic's units it covers.
+    Unset: derived from the brief model's ``num_ctx``, leaving room for the instructions and
+    the answer (about 7,700 characters at 4096, 20,000 at 8192)."""
     probe_sample: int = 10
     retention_drop_threshold: float = 0.15
     """If more than this share of previously passing probes fail after a sleep, the run is

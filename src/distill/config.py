@@ -400,6 +400,19 @@ class AutoConfig(BaseModel):
         return f"{h:02d}:{m:02d}"
 
 
+class TopicsConfig(BaseModel):
+    """How the curator names topics. Kind names (fact, procedure, glossary, data-access,
+    decision) and placeholders (general, misc, other ...) are never topics; a plural or
+    singular variant is mapped onto the spelling already in use. ``distill topics tidy``
+    applies these rules to existing units."""
+
+    aliases: dict[str, str] = Field(default_factory=dict)
+    """Rename topics, e.g. ``{law: legal, purchasing: procurement}``."""
+    ignore: list[str] = Field(default_factory=list)
+    """More topics never to use, e.g. catch-alls such as ``data`` or ``system`` that grew to
+    hold everything."""
+
+
 class DistillConfig(BaseModel):
     root: Path = Field(default=Path("."), exclude=True)
     org: str = "My organization"
@@ -411,6 +424,7 @@ class DistillConfig(BaseModel):
     chunk: ChunkConfig = Field(default_factory=ChunkConfig)
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     sleep: SleepConfig = Field(default_factory=SleepConfig)
+    topics: TopicsConfig = Field(default_factory=TopicsConfig)
     lifecycle: LifecycleConfig = Field(default_factory=LifecycleConfig)
     serve: ServeConfig = Field(default_factory=ServeConfig)
     auto: AutoConfig = Field(default_factory=AutoConfig)

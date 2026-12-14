@@ -210,6 +210,13 @@ distill is built to survive 3–4B models on a laptop GPU, because that is what 
   confidence). Any number in a claim that is missing from its source sends it to review.
 - **Target ids.** The consolidation schema only allows the ids of the units shown, so
   constrained decoding cannot invent one.
+- **Topic names.** Small models name topics after the kind of knowledge ("fact",
+  "procedure", "glossary") and split one subject across spellings ("dashboard",
+  "dashboards"). distill drops kind names and placeholders, maps a plural or singular variant
+  onto the spelling already in use, and applies `topics.aliases` and `topics.ignore` from
+  distill.yaml. `distill topics tidy` shows what the same rules would change in existing
+  knowledge; `--apply` writes it (topics only: versions stay, so no pending decision goes
+  stale).
 - A failed batch stays in the buffer, and the next `distill sleep` picks it up.
 
 ## Agents

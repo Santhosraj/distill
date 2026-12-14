@@ -19,6 +19,7 @@ from ..app import App
 from ..errors import LLMTruncated
 from ..model import Candidate, Chunk, Kind, Signal, SignalKind, SourceRef
 from ..prompts import EXTRACT_SYSTEM, MAX_CANDIDATES, TRACE_EXTRACT_SYSTEM, ExtractionOut
+from ..topics import TopicNamer, norm_topic  # noqa: F401 -- norm_topic re-exported
 from ..wake import acl as acl_mod
 from ..wake.injection import suspicious
 from ..wake.traces import AGENT, TRACE_CONNECTOR, speaker_of
@@ -30,12 +31,6 @@ log = structlog.get_logger(__name__)
 
 _WS = re.compile(r"\s+")
 _QUOTES = str.maketrans({0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'})
-_TOPIC = re.compile(r"[^a-z0-9-]+")
-
-
-def norm_topic(t: str) -> str:
-    t = _TOPIC.sub("-", t.strip().lower().replace(" ", "-")).strip("-")
-    return re.sub(r"-{2,}", "-", t)[:40]
 
 
 def _norm(s: str) -> str:
@@ -142,7 +137,9 @@ def extract_batch(app: App, chunks: list[Chunk]) -> tuple[list[Candidate], int]:
 
 
 def _extract(app: App, chunks: list[Chunk], *, trace: bool) -> tuple[list[Candidate], int]:
-    topics = ", ".join(app.index.all_topics()) or "(none yet)"
+    namer = TopicNamer(app.cfg.topics, app.index.all_topics(limit=1000))
+    in_use = list(dict.fromkeys(t for t in (namer.name(t) for t in app.index.all_topics()) if t))
+    topics = ", ".join(in_use) or "(none yet)"
     system = (TRACE_EXTRACT_SYSTEM if trace else EXTRACT_SYSTEM).format(org=app.cfg.org,
                                                                         topics=topics)
     # ~150 output tokens per candidate is generous; past that the model is looping.
@@ -204,7 +201,7 @@ def _extract(app: App, chunks: list[Chunk], *, trace: bool) -> tuple[list[Candid
             kind=Kind(co.kind),
             title=co.title.strip(),
             body=co.body.strip(),
-            topics=[t for t in (norm_topic(t) for t in co.topics) if t][:2],
+            topics=namer.names(co.topics)[:2],
             entities=[e.strip() for e in co.entities if e.strip()][:10],
             sources=sources,
             confidence=confidence,

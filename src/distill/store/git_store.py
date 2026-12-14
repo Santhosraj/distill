@@ -13,6 +13,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -29,6 +30,16 @@ Maintained by distill. One Markdown file per knowledge unit, grouped by kind. Ed
 through `distill review` or the web app rather than by hand: the index mirrors these files
 and is rebuilt from them with `distill reindex`.
 """
+
+
+_ARGS_BUDGET = 8000
+"""Characters of paths per ``git add``. Windows caps a whole command line at 32,767, so a
+change touching thousands of units is added in several calls."""
+
+STALE_LOCK_S = 300
+"""A ``.git/index.lock`` older than this is left over from a git process that was killed:
+distill's own git calls take milliseconds and are serialized (this store's lock within the
+process, the factory lock across processes)."""
 
 
 class GitStore:
@@ -88,14 +99,36 @@ class GitStore:
         if not self.versioned:
             return None
         with self._lock:
+            self._clear_stale_lock()
             if paths:
-                self._run("add", "--", *[str(p.relative_to(self.root)) for p in paths])
+                batch: list[str] = []
+                size = 0
+                for rel in (str(p.relative_to(self.root)) for p in paths):
+                    if batch and size + len(rel) + 1 > _ARGS_BUDGET:
+                        self._run("add", "--", *batch)
+                        batch, size = [], 0
+                    batch.append(rel)
+                    size += len(rel) + 1
+                self._run("add", "--", *batch)
             else:
                 self._run("add", "-A")
             if not self._run("diff", "--cached", "--name-only").strip():
                 return None
             self._run("commit", "-q", "-m", message)
             return self._run("rev-parse", "--short", "HEAD").strip()
+
+    def _clear_stale_lock(self) -> None:
+        """Remove an index lock a killed git process left behind. Left in place, it fails
+        every later commit, so nothing the curator or a reviewer does is versioned."""
+        lock = self.root / ".git" / "index.lock"
+        try:
+            age = time.time() - lock.stat().st_mtime
+        except FileNotFoundError:
+            return
+        if age < STALE_LOCK_S:
+            return            # possibly a live git command (someone working in the repo)
+        log.warning("removing a stale git index lock", path=str(lock), age_s=int(age))
+        lock.unlink(missing_ok=True)
 
     def log(self, limit: int = 20) -> list[str]:
         if not self.versioned:

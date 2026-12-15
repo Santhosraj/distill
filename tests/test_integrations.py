@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import runpy
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from distill.app import App
 from distill.client import Distill
-from distill.config import ApiKeyConfig
+from distill.config import ApiKeyConfig, SourceConfig
+from distill.connectors.traces import AgentTracesConnector
 from distill.model import ChangeStatus
 from distill.serve.answer import answer
 from distill.serve.api import create_app
@@ -51,6 +54,35 @@ SESSION = [
 JSONL = "\n".join(json.dumps(e) for e in SESSION)
 CORRECTION = "since November billing deploys need two approvals in #platform, not one"
 
+
+
+# Claude Code opens a session with bookkeeping lines before the first message.
+PREAMBLE = [{"type": "ai-title", "aiTitle": "Deploy billing", "sessionId": "s1"},
+            {"type": "session-owner", "sessionId": "s1", "via": "cli"},
+            {"type": "mode", "mode": "default", "sessionId": "s1"}]
+JSONL_WITH_PREAMBLE = "\n".join(json.dumps(e) for e in [*PREAMBLE, *SESSION])
+
+
+@pytest.mark.parametrize("fmt", ["auto", "claude_code"])
+def test_transcript_with_preamble_is_read(fmt: str) -> None:
+    doc = trace_document(agent="claude-code", session_id="s1", transcript=JSONL_WITH_PREAMBLE,
+                         acl=["engineering"], fmt=fmt)
+    assert doc is not None and CORRECTION in doc.text
+    assert doc.title == "claude-code session: Deploy the billing service please."
+
+
+def test_agent_traces_connector_reads_settled_sessions(tmp_path: Path) -> None:
+    now = time.time()
+    for name, age_min in [("settled", 60), ("live", 1), ("old", 60 * 24 * 30)]:
+        f = tmp_path / f"{name}.jsonl"
+        f.write_text(JSONL_WITH_PREAMBLE, encoding="utf-8")
+        os.utime(f, (now - age_min * 60, now - age_min * 60))
+    src = SourceConfig(name="cc", type="agent_traces", path=tmp_path, acl=["engineering"],
+                       options={"agent": "claude-code", "settle_minutes": 30,
+                                "max_age_days": 14})
+    docs = list(AgentTracesConnector(src).sync(None).documents)
+    assert [d.uri for d in docs] == ["trace:claude-code/settled"]
+    assert docs[0].acl == ["engineering"] and CORRECTION in docs[0].text
 
 def test_condense_keeps_people_actions_and_failures_only() -> None:
     turns, started = condense_claude_code(JSONL.splitlines())

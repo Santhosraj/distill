@@ -30,7 +30,7 @@ def test_one_spelling_per_subject_the_one_in_use() -> None:
     assert n.names(["policies"]) == ["policy"]
     assert n.names(["test-certificates"]) == ["test-certificates"]   # new: kept as given
     assert n.names(["test-certificate"]) == ["test-certificates"]    # ...and now in use
-    assert n.names(["process", "status", "analysis"]) == ["process", "status", "analysis"]
+    assert n.names(["status", "analysis"]) == ["status", "analysis"]
 
 
 def test_the_organizations_aliases_and_ignores() -> None:
@@ -40,8 +40,32 @@ def test_the_organizations_aliases_and_ignores() -> None:
                                                                  "pricing"]
 
 
+def test_broad_topics_give_way_to_specific_ones() -> None:
+    n = TopicNamer(TopicsConfig(), known=["data", "invoicing", "price-watch", "system"])
+    assert n.names(["Data", "invoicing"]) == ["invoicing"]
+    assert n.names(["systems", "process"]) == ["system", "process"], "nothing better: kept"
+    # With nothing specific, a topic already in use among the source's folders, nearest the
+    # root first, however the folder is written.
+    assert n.names(["data"], "pilot-2026/PriceWatch/app/skills/x/SKILL.md") == ["price-watch"]
+    assert n.names([], "billing/Invoicing/runbook.md") == ["invoicing"]
+    assert n.names(["data"], "src/app/readme.md") == ["data"], "no topic in the path: kept"
+    assert n.names(["data"], "https://example.com/price-watch") == ["data"], \
+        "a URL's host or a file name is not a folder"
+    # Layout folders (skills/, src/, docs/) say where a file sits, not what it is about.
+    n2 = TopicNamer(TopicsConfig(), known=["data", "skills"])
+    assert n2.names(["data"], "repo/skills/pricing/SKILL.md") == ["data"]
+    # Folders never invent topics: only ones in use count.
+    assert n.names([], "clients/kestrel/notes.md") == []
+
+
+def test_broad_topics_are_the_organizations_call() -> None:
+    n = TopicNamer(TopicsConfig(broad=[]), known=["data", "invoicing"])
+    assert n.names(["data", "invoicing"]) == ["data", "invoicing"]
+
+
 def test_the_extraction_prompt_asks_for_the_subject_not_the_kind() -> None:
     assert '"fact"' in EXTRACT_SYSTEM and "Never the kind of knowledge" in EXTRACT_SYSTEM
+    assert "too broad" in EXTRACT_SYSTEM
 
 
 def test_new_knowledge_is_named_by_the_rules(app: App, llm: ScriptedLLM,
@@ -97,3 +121,21 @@ def test_tidy_shows_then_applies_the_rules_to_existing_knowledge(app: App) -> No
     assert brief is not None and brief.status == UnitStatus.ARCHIVED
     assert app.index.changes(status=ChangeStatus.PENDING)
     assert tidy_topics(app, apply=False).units == 0, "nothing left to tidy"
+
+
+def test_tidy_narrows_broad_topics(app: App) -> None:
+    from distill.model import SourceRef
+
+    def src(uri: str) -> list[SourceRef]:
+        return [SourceRef(uri=uri, quote="q", connector="folder")]
+
+    app.save_unit(_unit("ku_inv", ["invoicing"]))
+    app.save_unit(_unit("ku_both", ["data", "invoicing"]))
+    app.save_unit(_unit("ku_path", ["system"], sources=src("finance/Invoicing/runbook.md")))
+    app.save_unit(_unit("ku_stuck", ["data"], sources=src("misc/notes.md")))
+    rep = tidy_topics(app, apply=True)
+    assert rep.units == 2 and rep.from_path == 1
+    assert rep.dropped == {"data": 1, "system": 1}
+    assert app.index.unit("ku_both").topics == ["invoicing"]  # type: ignore[union-attr]
+    assert app.index.unit("ku_path").topics == ["invoicing"]  # type: ignore[union-attr]
+    assert app.index.unit("ku_stuck").topics == ["data"]  # type: ignore[union-attr]

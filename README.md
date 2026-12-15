@@ -219,9 +219,14 @@ distill is built to survive 3–4B models on a laptop GPU, because that is what 
   constrained decoding cannot invent one.
 - **Topic names.** Small models name topics after the kind of knowledge ("fact",
   "procedure", "glossary") and split one subject across spellings ("dashboard",
-  "dashboards"). distill drops kind names and placeholders, maps a plural or singular variant
-  onto the spelling already in use, and applies `topics.aliases` and `topics.ignore` from
-  distill.yaml. `distill topics tidy` shows what the same rules would change in existing
+  "dashboards"), or file everything under a word too broad to tell subjects apart ("data",
+  "system", "process"). distill drops kind names and placeholders, maps a plural or singular
+  variant onto the spelling already in use, and applies `topics.aliases` and `topics.ignore`
+  from distill.yaml. A broad topic (`topics.broad`; set `[]` if, say, "data" is a real
+  team's subject) gives way to a specific one; a unit with nothing specific takes a topic
+  already in use from its source's folders ("PriceWatch/..." -> `price-watch`, never a
+  layout folder like `src/` or `skills/`), and otherwise keeps the broad one.
+  `distill topics tidy` shows what the same rules would change in existing
   knowledge; `--apply` writes it (topics only: versions stay, so no pending decision goes
   stale).
 - A failed batch stays in the buffer, and the next `distill sleep` picks it up.

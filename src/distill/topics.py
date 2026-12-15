@@ -9,7 +9,10 @@ both. Every topic the curator writes passes through :class:`TopicNamer`, which
 * applies the organization's aliases (``topics.aliases`` in distill.yaml),
 * drops kind names, placeholders and ``topics.ignore``,
 * maps a plural or singular variant onto the form already in use, so the first spelling of a
-  subject is the one that stays.
+  subject is the one that stays,
+* lets a broad topic (``topics.broad``: data, system, process ...) give way to a specific
+  one, and when there is none, looks for a topic already in use among the folder names of
+  the unit's source ("PriceWatch/app/..." -> ``price-watch``).
 
 ``distill topics tidy`` applies the same rules to units that already exist.
 """
@@ -24,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import TopicsConfig
-from .model import ChangeStatus, Kind, UnitStatus, utcnow
+from .model import ChangeStatus, Kind, KnowledgeUnit, UnitStatus, utcnow
 
 if TYPE_CHECKING:
     from .app import App
@@ -41,6 +44,15 @@ PLACEHOLDERS = frozenset({
     "general", "misc", "miscellaneous", "other", "others", "info", "information", "knowledge",
     "notes", "note", "documentation", "docs", "topic", "topics", "unknown", "none", "n-a",
 })
+
+
+STRUCTURAL_FOLDERS = frozenset({
+    "src", "source", "sources", "app", "apps", "lib", "libs", "pkg", "packages", "docs", "doc",
+    "skills", "skill", "references", "reference", "assets", "static", "public", "scripts",
+    "test", "tests", "examples", "example", "components", "pages", "config", "utils", "util",
+    "common", "shared", "core", "internal", "templates", "template", "archive", "old", "misc",
+})
+"""Folder names that describe a repository's layout, not its subject: never a topic's source."""
 
 
 def norm_topic(t: str) -> str:
@@ -73,11 +85,35 @@ class TopicNamer:
     def __init__(self, cfg: TopicsConfig, known: Iterable[str] = ()) -> None:
         self.aliases = {norm_topic(k): norm_topic(v) for k, v in cfg.aliases.items()}
         self.ignore = KIND_WORDS | PLACEHOLDERS | {norm_topic(t) for t in cfg.ignore}
+        self.broad = {variant_key(norm_topic(t)) for t in cfg.broad}
         self.by_key: dict[str, str] = {}
         for t in known:
             name = self._clean(t)
             if name:
                 self.by_key.setdefault(variant_key(name), name)
+        # Topics in use, found by a folder name however it is written: "PriceWatch",
+        # "price_watch" and "price-watch" all reach price-watch.
+        self.by_compact = {variant_key(n).replace("-", ""): n for n in self.by_key.values()
+                           if not self.is_broad(n)}
+
+    def is_broad(self, topic: str) -> bool:
+        return variant_key(topic) in self.broad
+
+    def from_path(self, uri: str | None) -> str | None:
+        """A topic already in use named by a folder of ``uri``, nearest the root first (the
+        project, not the sub-folder), or None."""
+        if not uri:
+            return None
+        folders = [p for p in re.split(r"[/\\]", uri)[:-1] if p and ":" not in p]
+        for f in folders:
+            spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", f)   # PriceWatch -> Price-Watch
+            if norm_topic(f) in STRUCTURAL_FOLDERS:
+                continue
+            key = variant_key(norm_topic(spaced)).replace("-", "")
+            t = self.by_compact.get(key)
+            if t is not None:
+                return t
+        return None
 
     def _clean(self, raw: str) -> str | None:
         t = norm_topic(raw)
@@ -91,13 +127,19 @@ class TopicNamer:
             return None
         return self.by_key.setdefault(variant_key(t), t)
 
-    def names(self, raws: Sequence[str]) -> list[str]:
+    def names(self, raws: Sequence[str], path: str | None = None) -> list[str]:
+        """The topics to use for ``raws``; ``path`` is the unit's source, to look in when
+        nothing specific is left."""
         out: list[str] = []
         for r in raws:
             t = self.name(r)
             if t and t not in out:
                 out.append(t)
-        return out
+        specific = [t for t in out if not self.is_broad(t)]
+        if specific:
+            return specific
+        found = self.from_path(path)
+        return [found] if found else out
 
 
 def ranked(counts: Counter[str]) -> list[str]:
@@ -115,6 +157,8 @@ class TidyReport:
     """Topics removed because they name no subject -> units."""
     untopiced: int = 0
     """Units left with no topic (their only topics named no subject)."""
+    from_path: int = 0
+    """Units given a topic found in their source's path."""
     changes: int = 0
     """Pending changes whose proposed unit was renamed the same way."""
     briefs_archived: int = 0
@@ -132,17 +176,21 @@ def tidy_topics(app: App, *, apply: bool) -> TidyReport:
         t for u in units if u.status == UnitStatus.ACTIVE for t in u.topics)
     namer = TopicNamer(app.cfg.topics, ranked(counts))
 
+    def source(u: KnowledgeUnit) -> str | None:
+        return u.sources[0].uri if u.sources else None
+
     for u in units:
-        new = namer.names(u.topics)
+        new = namer.names(u.topics, source(u))
         if new == u.topics:
             continue
         rep.units += 1
         for t in u.topics:
             n = namer.name(t)
-            if n is None:
+            if n is None or n not in new:
                 rep.dropped[t] += 1
             elif n != t:
                 rep.renamed[(t, n)] += 1
+        rep.from_path += any(t not in {namer.name(o) for o in u.topics} for t in new)
         rep.untopiced += not new
         if apply:
             fixed = u.model_copy(update={"topics": new})
@@ -150,7 +198,8 @@ def tidy_topics(app: App, *, apply: bool) -> TidyReport:
             app.index.upsert_unit(fixed, None)
 
     for c in app.index.changes(status=ChangeStatus.PENDING):
-        if c.unit is not None and (new := namer.names(c.unit.topics)) != c.unit.topics:
+        if c.unit is not None and \
+                (new := namer.names(c.unit.topics, source(c.unit))) != c.unit.topics:
             rep.changes += 1
             if apply:
                 c.unit = c.unit.model_copy(update={"topics": new})

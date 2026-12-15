@@ -34,7 +34,7 @@ Rules:
 3. Write each body so it stands alone: name the product, team, system or person instead of "it", "this doc", "they". Keep every specific: numbers, currencies, names, versions, dates, effective dates.
 4. One idea per candidate. Do not merge unrelated facts. The title names the subject, not the event: "Travel meal reimbursement limit", not "Policy update".
 5. If the material says when something takes effect, put it in effective_date as YYYY-MM-DD.
-6. topics: 1-2 lowercase labels naming the subject area, such as "expenses", "deploys", "pricing". Never the kind of knowledge (not "fact", "procedure", "glossary", "data-access", "decision") and never a catch-all ("general", "misc"). Reuse an existing topic when it fits: {topics}
+6. topics: 1-2 lowercase labels naming the subject area, such as "expenses", "deploys", "pricing". Never the kind of knowledge (not "fact", "procedure", "glossary", "data-access", "decision") never a catch-all ("general", "misc"), and never a word too broad to tell subjects apart ("data", "system", "process"): name the subject itself ("invoicing", "price-watch", "deploys"). Reuse an existing topic when it fits: {topics}
 7. confidence: 0.9+ for an authoritative statement (an official policy document, a merged decision), around 0.6 for something said in passing in chat, lower if hedged."""
 
 
@@ -53,7 +53,7 @@ Rules:
 2. Every candidate must include at least one evidence item: the chunk label (e.g. "C2") and a short VERBATIM quote copied exactly from that chunk's text between <<< and >>>, ideally from a USER line.
 3. Write each body so it stands alone, as general knowledge ("Billing service deploys need two approvals"), not as a story about the session. Keep every specific.
 4. One idea per candidate. The title names the subject.
-5. topics: 1-2 lowercase labels naming the subject area, never the kind of knowledge ("fact", "procedure", "glossary") or a catch-all; reuse an existing topic when it fits: {topics}
+5. topics: 1-2 lowercase labels naming the subject area, never the kind of knowledge ("fact", "procedure", "glossary") or a catch-all, and never a word too broad to tell subjects apart ("data", "system", "process"); reuse an existing topic when it fits: {topics}
 6. confidence: 0.8 when a person states it plainly, 0.5 when only the agent's experience shows it."""
 
 

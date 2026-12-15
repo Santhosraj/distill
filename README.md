@@ -207,7 +207,14 @@ distill is built to survive 3–4B models on a laptop GPU, because that is what 
   the curator's calls are schema-constrained, and thinking multiplies their latency.
 - **Quoting.** Small models often quote a header or paraphrase. If the cited chunk contains a
   sentence the claim clearly restates, that sentence becomes the evidence (with reduced
-  confidence). Any number in a claim that is missing from its source sends it to review.
+  confidence).
+- **Borrowed details.** Small models attach a true statement to a name or number taken from
+  elsewhere in the material ("Kestrel Forge users ask ..." when the source names no
+  customer). Any number or name (a capitalized run like "Kestrel Forge", or a word with
+  inner capitals or digits like "OrbitDesk") in a claim that its sources do not contain
+  sends the change to review, and the review queue says which ones: "Not found in the cited
+  sources: Kestrel Forge". A detail the unit being merged into already states counts as
+  known, and so does the organization's own name.
 - **Target ids.** The consolidation schema only allows the ids of the units shown, so
   constrained decoding cannot invent one.
 - **Topic names.** Small models name topics after the kind of knowledge ("fact",

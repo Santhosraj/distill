@@ -46,6 +46,7 @@ def needs_review(app: App, change: Change, regression_open: bool) -> bool:
         change.op in ALWAYS_REVIEW
         or change.signal_id is not None
         or change.quarantine
+        or bool(change.unverified)
         or change.depends_on is not None
         or regression_open
         or change.op not in cfg.auto_apply_ops

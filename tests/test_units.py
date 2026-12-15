@@ -171,6 +171,46 @@ def test_system_grounding_and_number_check() -> None:
     assert unsupported_numbers("1. Merge. 2. Wait 15 minutes. 3) Deploy", ["wait 15 minutes"]) == []
 
 
+
+def test_name_check() -> None:
+    from distill.sleep.extract import unsupported_names
+
+    chunk = ("Users ask price revision questions such as: 'the mill raised Rs 5/kg from "
+             "1 January, what should the new prices be?' PriceWatch drafts the revision.")
+    # A true statement with a company borrowed from somewhere else in the material.
+    assert unsupported_names(
+        "Kestrel Forge users ask price revision questions, and PriceWatch drafts them.",
+        [], [chunk]) == ["Kestrel Forge"]
+    # Names the source has, in any case or spacing, are fine; so are plurals.
+    assert unsupported_names("Price Watch drafts revisions for Users in January.",
+                             [], [chunk]) == []
+    # A capitalized first word is just a sentence start...
+    assert unsupported_names("Drafts are reviewed before sending.", [], [chunk]) == []
+    # ...unless a name follows it, and inner capitals or digits mark a name anywhere.
+    assert unsupported_names("Vantor Metals asked.", [], [chunk]) == ["Vantor Metals"]
+    assert unsupported_names("Run it from OrbitDesk with plan X42.", [], [chunk]) == \
+        ["OrbitDesk", "X42"]
+    # Capitalized entities count; the organization's own name and common acronyms do not.
+    assert unsupported_names("The mill raised prices.", ["Halden Steel", "price revision"],
+                             [chunk]) == ["Halden Steel"]
+    assert unsupported_names("Acme Corp drafts it through the API.", [], [chunk],
+                             known=["Acme Corp"]) == []
+    # "The" opens the sentence; "Enterprise" is the name, and the source has it.
+    assert unsupported_names("The Enterprise plan is drafted.", [], ["enterprise plan"]) == []
+    assert unsupported_names("However, Enterprise drafts follow ERP-specific rules in March.",
+                             [], ["enterprise drafts follow specific rules"]) == []
+    # The document's title and path count as evidence (extract passes them with the chunk).
+    assert unsupported_names("PriceWatch drafts it.", [], ["PriceWatch/README.md\ndrafts"]) == []
+
+
+def test_details_already_in_the_target_are_verified() -> None:
+    from distill.sleep.extract import still_unverified
+
+    target = "Watch the billing-errors Grafana dashboard for 15 minutes."
+    assert still_unverified(["Grafana", "15", "Kestrel Forge", "45"], [target]) == \
+        ["Kestrel Forge", "45"]
+    assert still_unverified(["Grafana"], []) == ["Grafana"]
+
 def test_truncation_is_detected_and_batches_split(app) -> None:  # type: ignore[no-untyped-def]
     from distill.errors import LLMTruncated
     from distill.sleep.extract import extract_adaptive

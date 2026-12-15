@@ -44,6 +44,7 @@ from ..model import (
 )
 from ..prompts import CONSOLIDATE_SYSTEM, consolidation_schema
 from ..wake import acl as acl_mod
+from .extract import still_unverified
 
 log = structlog.get_logger(__name__)
 
@@ -154,6 +155,13 @@ class Consolidator:
             rationale=rationale, confidence=confidence, signal_id=cand.from_signal,
             quarantine=cand.quarantine,
         )
+        # A detail the unit being merged into (or confirmed) already states is not new.
+        c.unverified = still_unverified(
+            cand.unverified, [f"{t.title}\n{t.body}" for t in targets]
+            if op in (Op.MERGE, Op.UPDATE, Op.NOOP) else [], [self.app.cfg.org])
+        if c.unverified:
+            c.rationale = ("Not found in the cited sources: " + ", ".join(c.unverified[:8])
+                           + ". " + c.rationale)
         if cand.quarantine:
             c.rationale = ("QUARANTINED: the source contains text addressed to AI systems "
                            "(possible prompt injection). " + c.rationale)

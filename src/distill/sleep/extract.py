@@ -9,7 +9,7 @@ surviving candidate arrives with a citation a reviewer can verify in one glance.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 
@@ -102,6 +102,87 @@ def unsupported_numbers(body: str, texts: list[str]) -> list[str]:
     return missing
 
 
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9&'-]*")
+_COMMON_ACRONYMS = frozenset(
+    "api apis url urls uri json yaml csv pdf sql html http https cli sdk ui ux ai llm faq "
+    "etc usd eur gbp inr utc erp crm poc po pos kpi kpis sla slas roi pl hr qa".split())
+"""Abbreviations so common that a model may use them without any source spelling them out."""
+_CALENDAR = frozenset(
+    "january february march april may june july august september october november december "
+    "monday tuesday wednesday thursday friday saturday sunday".split())
+"""Month and day names come from dates, which are checked as dates, not as names."""
+_OPENERS = frozenset(
+    "the a an this that these those our your their its his her my we you they it he she in "
+    "on at for from to of by with and or but if when while after before as all each every "
+    "some any no not new use see note please only also then however additionally therefore "
+    "finally currently typically usually generally specifically instead otherwise meanwhile "
+    "furthermore moreover overall today here there".split())
+"""Capitalized only because they start a sentence."""
+
+
+def _shaped(w: str) -> bool:
+    return any(ch.isupper() for ch in w[1:]) or any(ch.isdigit() for ch in w)
+
+
+def _names_in(text: str) -> list[str]:
+    """Names as written: runs of capitalized words inside a sentence ("Kestrel Forge"), and
+    words with inner capitals or digits anywhere (PriceWatch, X42). A sentence's first word
+    joins a run only when it is not a plain sentence opener ("The Enterprise plan" names
+    "Enterprise"; "Globex Corp agreed" names "Globex Corp")."""
+    out: list[str] = []
+    for sent in _SPLIT.split(text):
+        words = [w.strip("'-") for w in _WORD.findall(sent)]
+        run: list[str] = []
+        for i, w in enumerate([*words, ""]):
+            name = (len(w) >= 3 or any(ch.isdigit() for ch in w)) and w[0].isupper() and (
+                i > 0 or _shaped(w) or (w.lower() not in _OPENERS and len(words) > 1
+                                        and words[1][:1].isupper()))
+            if name:
+                run.append(w)
+            elif run:
+                out.append(" ".join(run))
+                run = []
+    return out
+
+
+def unsupported_names(body: str, entities: Sequence[str], texts: Sequence[str],
+                      known: Sequence[str] = ()) -> list[str]:
+    """Names in the body (and capitalized entities) of which some word appears in none of
+    ``texts``.
+
+    The number check's sibling: small models borrow a company, product or person from an
+    example elsewhere in the material and attach it to a true statement. ``known`` names
+    (the organization's own) are always allowed."""
+    raw = " ".join(texts).lower()
+    words = set(re.findall(r"[a-z0-9]+", raw))
+    compact = re.sub(r"[^a-z0-9]", "", raw)
+    allowed = {k for n in known for k in re.findall(r"[a-z0-9]+", n.lower())}
+
+    def found(w: str) -> bool:
+        if "-" in w.strip("-"):     # ERP-specific, SHA-1: each part on its own
+            return all(found(part) for part in w.split("-") if part)
+        k = re.sub(r"[^a-z0-9]", "", w.lower())
+        if len(k) < 2 or k in allowed or k in _COMMON_ACRONYMS or k in _CALENDAR:
+            return True
+        forms = {k, k[:-1] if k.endswith("s") else k, k[:-2] if k.endswith("es") else k}
+        return any(f in words or (len(f) >= 5 and f in compact) for f in forms)
+
+    names = _names_in(body) + [n for e in entities for n in _names_in(f"x {e}")]
+    missing: list[str] = []
+    for n in names:
+        if not all(found(w) for w in n.split()) and n not in missing:
+            missing.append(n)
+    return missing
+
+
+def still_unverified(details: Sequence[str], texts: Sequence[str],
+                     known: Sequence[str] = ()) -> list[str]:
+    """The ``details`` (numbers or names) that ``texts`` still do not contain."""
+    return [d for d in details
+            if (unsupported_numbers(d, list(texts)) if _NUMBER.fullmatch(d)
+                else unsupported_names(f"x {d}", [], texts, known))]
+
+
 def parse_date(s: str | None) -> datetime | None:
     if not s:
         return None
@@ -186,12 +267,17 @@ def _extract(app: App, chunks: list[Chunk], *, trace: bool) -> tuple[list[Candid
         confidence = min(1.0, max(0.0, co.confidence))
         if system_grounded:
             confidence *= 0.85
-        missing = unsupported_numbers(co.body, [by_id[s.chunk_id].text for s in sources
-                                                if s.chunk_id])
-        if missing:
-            # Not dropped -- the number may be a fair derivation -- but never auto-applied.
-            log.info("numbers not found in sources", title=co.title[:80], numbers=missing)
-            confidence = min(confidence, 0.4)
+        # The document's own title and path are evidence too ("Price Watch" is named by the
+        # document a chunk comes from, not necessarily by the chunk).
+        cited = [f"{by_id[s.chunk_id].doc_title or ''}\n{by_id[s.chunk_id].doc_uri}\n"
+                 f"{by_id[s.chunk_id].text}" for s in sources if s.chunk_id]
+        entities = [e.strip() for e in co.entities if e.strip()][:10]
+        unverified = [*unsupported_numbers(co.body, cited),
+                      *unsupported_names(co.body, entities, cited, [app.cfg.org])]
+        if unverified:
+            # Not dropped -- a number may be a fair derivation, a name a fair inference -- but
+            # a person checks it unless the unit it merges into already says it (review.py).
+            log.info("details not found in sources", title=co.title[:80], details=unverified)
         if trace and all(speaker_of(s.quote, by_id[s.chunk_id].text) in (AGENT, None)
                          for s in sources if s.chunk_id):
             # Only the agent's own words or actions back it: a weaker witness than a person.
@@ -202,9 +288,10 @@ def _extract(app: App, chunks: list[Chunk], *, trace: bool) -> tuple[list[Candid
             title=co.title.strip(),
             body=co.body.strip(),
             topics=namer.names(co.topics)[:2],
-            entities=[e.strip() for e in co.entities if e.strip()][:10],
+            entities=entities,
             sources=sources,
             confidence=confidence,
+            unverified=unverified,
             acl=acl_mod.combine(chunk_acls),
             valid_from=parse_date(co.effective_date),
             quarantine=any(suspicious(by_id[s.chunk_id].text) for s in sources if s.chunk_id),

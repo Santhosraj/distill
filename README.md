@@ -373,12 +373,13 @@ none, so OKF readers see them as unverified.
 
 | type | what | access |
 |---|---|---|
-| `folder` | Markdown (with front matter), text, PDF, DOCX, HTML | the source's `acl`; front matter cannot widen it |
+| `folder` | Markdown (with front matter), text, PDF, DOCX, HTML. Titles come from front matter, then what the file declares (Word's Title style or title property, a page's `<title>`, a PDF's title when its file name says nothing), then the first heading unless it names a section ("Contents", "1. Background"), then the file name | the source's `acl`; front matter cannot widen it |
 | `slack_export` | a workspace export `.zip` or folder; one document per thread, one per channel-day of loose messages | public channels: source `acl`; private: `options.channel_acls[name]` or `slack:<name>` |
 | `github` | Markdown on the default branch (each file dated and attributed by its last commit), issues and PRs with comments; incremental: a push re-reads only the files that changed, and a sync cut short by the rate limit resumes on the next run | source `acl`; token from `options.token_env` (needed for private repos; without one GitHub allows 60 requests an hour, enough for a small public repo) |
 | `notion` | pages and database rows shared with an internal integration; incremental; unshared pages count as deleted | source `acl`, narrowed per subtree by `options.page_acls` (the API does not expose page permissions) |
 | `confluence` | pages in `options.spaces` (Cloud or Data Center); incremental by CQL | source `acl`, narrowed by page **and inherited** read restrictions: `confluence:<group>` or `options.group_map`; user-only restrictions hide the page from all but admins |
 | `gdrive` | Docs, Slides, Sheets (CSV), PDF, DOCX, text under `options.folder_ids`; incremental via the changes API; `pip install 'distill[gdrive]'` for a service account | source `acl`, narrowed by sharing: anyone/domain-wide leaves it, otherwise `gdrive:<email>` or `options.group_map` |
+| `agent_traces` | agent session transcripts in a folder (Claude Code's `~/.claude/projects/<project>/`, chat-message JSONL, or plain text); only sessions idle for `options.settle_minutes` and newer than `options.max_age_days`. Agents that do not write files send transcripts to `POST /api/traces` | source `acl`; every change from a transcript waits for a reviewer |
 | Slack bot | react with :brain: to capture a live thread into the buffer | `slack:<channel>` for private channels |
 
 ```yaml

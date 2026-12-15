@@ -94,6 +94,88 @@ def test_folder_title_is_not_a_table_row(tmp_path: Path) -> None:
     assert docs["pricing-notes.md"].title == "pricing notes"
     assert docs["plan.md"].title == "Launch plan"
 
+
+def _docx(path: Path, *, title_style: str | None = None, core_title: str | None = None,
+          headings: tuple[str, ...] = (), table: list[list[str]] | None = None) -> None:
+    import docx
+
+    d = docx.Document()
+    if core_title is not None:
+        d.core_properties.title = core_title
+    if title_style:
+        d.add_paragraph(title_style, style="Title")
+    for h in headings:
+        d.add_heading(h, level=1)
+        d.add_paragraph("Body text for this part.")
+    if table:
+        t = d.add_table(rows=len(table), cols=len(table[0]))
+        for r, row in enumerate(table):
+            for c, cell in enumerate(row):
+                t.cell(r, c).text = cell
+    d.save(str(path))
+
+
+def test_folder_titles_prefer_what_the_document_declares(tmp_path: Path) -> None:
+    _docx(tmp_path / "review.docx", title_style="Quarterly pricing review",
+          headings=("1. Background", "2. Proposal"))
+    _docx(tmp_path / "guide.docx", core_title="Supplier onboarding guide",
+          headings=("Contents",))
+    _docx(tmp_path / "notes_2026.docx", core_title="Microsoft Word - notes_2026.docx",
+          headings=("1. Customer context",))
+    _docx(tmp_path / "changes.docx", core_title="Proposal template",
+          table=[["#", "Change", "Rationale"], ["1", "Raise price", "Steel cost"]])
+    _docx(tmp_path / "plan.docx", headings=("Launch plan", "Risks"))
+    (tmp_path / "overview.md").write_text("# 1. Overview\nText.", encoding="utf-8")
+    (tmp_path / "index.html").write_text("<title>Shipping rates</title><h1>Contents</h1>",
+                                         encoding="utf-8")
+    (tmp_path / "chat.html").write_text("<title>Shipping rates</title>Ask here.",
+                                        encoding="utf-8")
+    docs = {d.uri: d.title for d in FolderConnector(
+        SourceConfig(name="f", path=tmp_path)).sync(None).documents}
+    assert docs == {
+        "review.docx": "Quarterly pricing review",    # Title style beats numbered sections
+        "guide.docx": "Supplier onboarding guide",    # the file's title property
+        "notes_2026.docx": "notes 2026",              # editor placeholder, numbered section
+        "changes.docx": "changes",                    # template title, table row
+        "plan.docx": "Launch plan",                   # first heading still works
+        "overview.md": "overview",
+        "index.html": "Shipping rates",
+        "chat.html": "Shipping rates (chat)",         # pages of one site share a <title>
+    }
+
+
+def test_usable_title() -> None:
+    from distill.connectors.folder import usable_title
+
+    assert usable_title("  Supplier   onboarding guide ") == "Supplier onboarding guide"
+    for junk in ["", "Contents", "Table of Contents", "Untitled", "Document1", "Word Document",
+                 "Microsoft Word - x.docx", "report.pdf", "Board deck template"]:
+        assert usable_title(junk) is None, junk
+    for section in ["1. Customer context", "1  Purpose and scope", "2.3) Scope",
+                    "IV. Results", "Chapter 3: Costs", "Both readers run concurrently.",
+                    "| Change | Rationale"]:
+        assert usable_title(section, heading=True) is None, section
+    assert usable_title("1. Customer context") == "1. Customer context"  # a declared title
+
+
+def _pdf(path: Path, title: str) -> None:
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    w.add_blank_page(width=200, height=200)
+    w.add_metadata({"/Title": title})
+    with path.open("wb") as f:
+        w.write(f)
+
+
+def test_pdf_title_property_only_when_the_name_says_nothing(tmp_path: Path) -> None:
+    from distill.connectors.folder import read_document
+
+    _pdf(tmp_path / "P107 F02 BOTTOM COLUMN.pdf", "BOTTOM COLUMN Model")
+    _pdf(tmp_path / "scan_0042.pdf", "Supplier audit checklist")
+    assert read_document(tmp_path / "P107 F02 BOTTOM COLUMN.pdf")[1] is None
+    assert read_document(tmp_path / "scan_0042.pdf")[1] == "Supplier audit checklist"
+
 def _github_transport(tree_sha: str, files: dict[str, str], *, calls: list[str] | None = None,
                       limit_after: int | None = None) -> httpx.MockTransport:
     """A fake GitHub. Blob SHAs follow the content, as in git. ``calls`` records request paths;

@@ -10,12 +10,17 @@ open-weight Hugging Face model:
 3. **gate** -- base and adapted model answer, *without any retrieved context*, (a) the
    training questions, (b) the held-out questions and (c) a small set of general questions
    that have nothing to do with the organization. The curator's LLM judges every answer
-   against its reference. The adapter is recommended for adoption only if it learned the
-   organization's knowledge (a), did not get worse on unseen phrasings (b), and did not
-   forget general ability beyond a tolerance (c) -- the catastrophic-forgetting check.
+   against its reference. The adapter is recommended for adoption only if it learned most
+   of the training questions (a), got clearly better on phrasings it never saw (b) -- a model
+   that only repeats its training answers is worse than looking them up -- and did not
+   forget general ability beyond a tolerance (c), the catastrophic-forgetting check. With
+   too few held-out questions to tell, the verdict is "not enough data", never "adopt".
 
 Weights cannot enforce access control, so train only on what everyone may read: the dream
 export already restricts itself to ``everyone`` units by default.
+
+Any open-weight causal language model on the Hugging Face hub works as the base (Qwen,
+Llama, Mistral, Gemma, Phi ...); models served only behind an API cannot be trained this way.
 
 Needs ``pip install 'distill[train]'`` (torch, transformers, peft). A 0.5B-1.5B model trains
 on a 4 GB GPU; a CPU works for small data and small models, slowly.
@@ -59,6 +64,12 @@ class LoraSettings:
     general_drop_tolerance: float = 0.17
     """Share of general questions the adapter may newly fail before it is rejected (one in
     six by default: small models are noisy)."""
+    min_trained: float = 0.5
+    """Accuracy the adapter must reach on the questions it trained on."""
+    min_held_out_gain: float = 0.2
+    """How much better than the base model it must do on held-out phrasings."""
+    min_held_out: int = 20
+    """Fewer held-out questions than this cannot show generalization: not enough data."""
     seed: int = 0
 
 
@@ -82,6 +93,8 @@ class TrainReport:
     base: EvalScores | None = None
     adapted: EvalScores | None = None
     adopt: bool | None = None
+    verdict: str | None = None
+    """``adopt``, ``reject`` or ``not_enough_data``."""
     reasons: list[str] = field(default_factory=list)
 
 
@@ -128,25 +141,42 @@ def encode(tokenizer: Any, messages: Messages, max_len: int) -> tuple[list[int],
     return full[:max_len], labels[:max_len]
 
 
-def gate(base: EvalScores, adapted: EvalScores, tolerance: float) -> tuple[bool, list[str]]:
+ADOPT, REJECT, NOT_ENOUGH_DATA = "adopt", "reject", "not_enough_data"
+_EPS = 1e-9
+
+
+def gate(base: EvalScores, adapted: EvalScores, settings: LoraSettings
+         ) -> tuple[str, list[str]]:
+    """The adoption verdict and one line per rule, each saying whether it passed."""
     reasons: list[str] = []
-    ok = True
-    if adapted.trained <= base.trained:
-        ok = False
-        reasons.append(f"did not learn: trained-question accuracy {adapted.trained:.2f} vs "
-                       f"base {base.trained:.2f}")
-    if adapted.n_held_out and adapted.held_out < base.held_out:
-        ok = False
-        reasons.append(f"worse on unseen phrasings: {adapted.held_out:.2f} vs base "
-                       f"{base.held_out:.2f}")
-    if base.general - adapted.general > tolerance + 1e-9:
-        ok = False
-        reasons.append(f"forgot general knowledge: {adapted.general:.2f} vs base "
-                       f"{base.general:.2f} (tolerance {tolerance:.2f})")
-    if ok:
-        reasons.append(f"learned ({base.trained:.2f} -> {adapted.trained:.2f}) without "
-                       f"forgetting (general {base.general:.2f} -> {adapted.general:.2f})")
-    return ok, reasons
+    failed = False
+
+    def check(ok: bool, good: str, bad: str) -> None:
+        nonlocal failed
+        failed = failed or not ok
+        reasons.append(("pass: " + good) if ok else ("fail: " + bad))
+
+    check(adapted.trained + _EPS >= settings.min_trained and adapted.trained > base.trained,
+          f"learned: {base.trained:.2f} -> {adapted.trained:.2f} on trained questions",
+          f"learned too little: {adapted.trained:.2f} on trained questions (base "
+          f"{base.trained:.2f}, need {settings.min_trained:.2f})")
+    gain = adapted.held_out - base.held_out
+    check(gain + _EPS >= settings.min_held_out_gain,
+          f"better on unseen phrasings: {base.held_out:.2f} -> {adapted.held_out:.2f}",
+          f"no real gain on unseen phrasings: {base.held_out:.2f} -> {adapted.held_out:.2f} "
+          f"(need +{settings.min_held_out_gain:.2f})")
+    check(base.general - adapted.general <= settings.general_drop_tolerance + _EPS,
+          f"general knowledge kept: {base.general:.2f} -> {adapted.general:.2f}",
+          f"forgot general knowledge: {base.general:.2f} -> {adapted.general:.2f} "
+          f"(tolerance {settings.general_drop_tolerance:.2f})")
+    enough = adapted.n_held_out >= settings.min_held_out
+    reasons.append(
+        f"pass: {adapted.n_held_out} held-out questions" if enough else
+        f"fail: not enough held-out questions: {adapted.n_held_out} (need "
+        f"{settings.min_held_out}; rehearsal adds probes as the factory runs)")
+    if failed:
+        return REJECT, reasons
+    return (ADOPT if enough else NOT_ENOUGH_DATA), reasons
 
 
 # -- torch -----------------------------------------------------------------------------------------
@@ -276,7 +306,8 @@ def run(settings: LoraSettings, data: Path, out_dir: Path, judge: Judge | None,
         rep.base = _score(settings, None, sets, judge)
         progress("rehearsal: adapted model")
         rep.adapted = _score(settings, out_dir, sets, judge)
-        rep.adopt, rep.reasons = gate(rep.base, rep.adapted, settings.general_drop_tolerance)
+        rep.verdict, rep.reasons = gate(rep.base, rep.adapted, settings)
+        rep.adopt = rep.verdict == ADOPT
     (out_dir / "distill_report.json").write_text(
         json.dumps(asdict(rep), indent=2, default=str), encoding="utf-8")
     return rep

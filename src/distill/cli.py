@@ -1004,16 +1004,24 @@ def export_dream(out: Path) -> None:
 
 @train_cli.command("lora")
 def train_lora(
-    base: str = typer.Option("Qwen/Qwen2.5-0.5B-Instruct", help="Hugging Face model id or path."),
+    base: str = typer.Option("Qwen/Qwen2.5-0.5B-Instruct",
+                             help="Any open-weight Hugging Face chat model id, or a local path."),
     out: Path = typer.Option(Path("adapters/latest"), help="Where to write the adapter."),
     data: Path | None = typer.Option(None, help="Dream JSONL; default: export it now."),
     epochs: int = typer.Option(3),
     rank: int = typer.Option(16),
     lr: float = typer.Option(2e-4),
     no_eval: bool = typer.Option(False, "--no-eval", help="Skip the retention gate."),
+    min_trained: float = typer.Option(
+        0.5, help="Accuracy needed on the questions it trained on."),
+    min_held_out_gain: float = typer.Option(
+        0.2, help="Gain over the base model needed on held-out phrasings."),
+    min_held_out: int = typer.Option(
+        20, help="Fewer held-out questions than this: not enough data to adopt."),
 ) -> None:
     """Fine-tune a LoRA adapter on the dream data, then gate it: adopt only if it learned the
-    organization's knowledge without forgetting general ability."""
+    organization's knowledge, does better on phrasings it never saw, and kept its general
+    ability."""
     from .sleep.rehearse import judge as judge_answer
     from .train.dream_export import export_dream
     from .train.lora import LoraSettings, run
@@ -1026,15 +1034,19 @@ def train_lora(
         def judge(q: str, ref: str, cand: str) -> bool:
             return judge_answer(app, q, ref, cand).correct
 
-        settings = LoraSettings(base_model=base, epochs=epochs, rank=rank, learning_rate=lr)
+        settings = LoraSettings(base_model=base, epochs=epochs, rank=rank, learning_rate=lr,
+                                min_trained=min_trained, min_held_out_gain=min_held_out_gain,
+                                min_held_out=min_held_out)
         rep = run(settings, data, out, None if no_eval else judge, progress=console.print)
         console.print(f"adapter written to {rep.adapter_dir}")
         if rep.base is not None and rep.adapted is not None:
             for name in ("trained", "held_out", "general"):
                 console.print(f"  {name:9} base {getattr(rep.base, name):.2f} -> adapted "
                               f"{getattr(rep.adapted, name):.2f}")
-            verdict = "[green]ADOPT[/]" if rep.adopt else "[red]DO NOT ADOPT[/]"
-            console.print(f"{verdict}: " + "; ".join(rep.reasons))
+            console.print({"adopt": "[green]ADOPT[/]", "reject": "[red]DO NOT ADOPT[/]"}
+                          .get(rep.verdict or "", "[yellow]NOT ENOUGH DATA[/]"))
+            for r in rep.reasons:
+                console.print(f"  {r}")
 
 
 def main() -> None:

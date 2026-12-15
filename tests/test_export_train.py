@@ -14,7 +14,17 @@ from distill.export import export_okf
 from distill.model import ChangeStatus, Op
 from distill.sleep.cycle import run_sleep
 from distill.sleep.review import approve
-from distill.train.lora import EvalScores, encode, gate, load_rows, split_rows
+from distill.train.lora import (
+    ADOPT,
+    NOT_ENOUGH_DATA,
+    REJECT,
+    EvalScores,
+    LoraSettings,
+    encode,
+    gate,
+    load_rows,
+    split_rows,
+)
 from distill.wake.ingest import ingest
 
 
@@ -97,13 +107,30 @@ def test_split_holds_out_whole_questions(tmp_path: Path) -> None:
     assert split_rows(load_rows(p)[:4], 0.5, 0)[1] == []  # too few questions to hold any out
 
 
-@pytest.mark.parametrize(("base", "adapted", "adopt"), [
-    (EvalScores(0.1, 0.2, 1.0, 5, 2, 6), EvalScores(0.8, 0.2, 1.0, 5, 2, 6), True),
-    (EvalScores(0.1, 0.2, 1.0, 5, 2, 6), EvalScores(0.1, 0.2, 1.0, 5, 2, 6), False),  # learned 0
-    (EvalScores(0.1, 0.2, 1.0, 5, 2, 6), EvalScores(0.9, 0.2, 0.5, 5, 2, 6), False),  # forgot
-    (EvalScores(0.1, 0.5, 1.0, 5, 2, 6), EvalScores(0.9, 0.0, 1.0, 5, 2, 6), False),  # unseen
-    (EvalScores(0.1, 0.2, 1.0, 5, 2, 6), EvalScores(0.9, 0.2, 5 / 6, 5, 2, 6), True),  # noise
+def _s(trained: float, held: float, general: float, n_held: int = 20) -> EvalScores:
+    return EvalScores(trained, held, general, 40, n_held, 6)
+
+
+@pytest.mark.parametrize(("base", "adapted", "verdict"), [
+    (_s(0.0, 0.0, 1.0), _s(0.8, 0.4, 1.0), ADOPT),
+    (_s(0.0, 0.0, 1.0), _s(0.8, 0.4, 5 / 6), ADOPT),            # one general miss is noise
+    (_s(0.0, 0.0, 1.0), _s(0.3, 0.4, 1.0), REJECT),             # learned too little
+    (_s(0.6, 0.0, 1.0), _s(0.6, 0.4, 1.0), REJECT),             # learned nothing new
+    (_s(0.0, 0.1, 1.0), _s(0.9, 0.2, 1.0), REJECT),             # memorized, no real gain
+    (_s(0.0, 0.0, 1.0), _s(0.9, 0.4, 0.5), REJECT),             # forgot
+    (_s(0.0, 0.0, 1.0), _s(0.8, 0.4, 1.0, n_held=8), NOT_ENOUGH_DATA),
+    # The trial on a real factory: 6 of 40 memorized, nothing on unseen phrasings.
+    (_s(0.0, 0.0, 1.0, n_held=14), _s(0.15, 0.0, 1.0, n_held=14), REJECT),
 ])
-def test_adoption_gate(base: EvalScores, adapted: EvalScores, adopt: bool) -> None:
-    ok, reasons = gate(base, adapted, tolerance=0.17)
-    assert ok is adopt and reasons
+def test_adoption_gate(base: EvalScores, adapted: EvalScores, verdict: str) -> None:
+    got, reasons = gate(base, adapted, LoraSettings(base_model="m"))
+    assert got == verdict
+    assert len(reasons) == 4
+    assert all(r.startswith(("pass: ", "fail: ")) for r in reasons)
+    if verdict != ADOPT:
+        assert any(r.startswith("fail: ") for r in reasons)
+
+
+def test_adoption_gate_thresholds_are_settings() -> None:
+    loose = LoraSettings(base_model="m", min_trained=0.1, min_held_out_gain=0.0, min_held_out=10)
+    assert gate(_s(0.0, 0.0, 1.0, 14), _s(0.15, 0.0, 1.0, 14), loose)[0] == ADOPT

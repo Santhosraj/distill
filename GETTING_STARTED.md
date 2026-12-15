@@ -35,6 +35,9 @@ pip install -e ".[embed,mcp,server]"
 ollama pull qwen3:4b              # fits a 4 GB GPU; qwen3:8b or larger if you can
 ```
 
+Qwen is only an example. distill works with any model your server has, and with any
+OpenAI-compatible endpoint; see [Any model, any server](README.md#any-model-any-server).
+
 Then install `distill-agent` (it goes to `~/.distill/bin`, checked against the release's
 SHA-256 sums):
 
@@ -161,9 +164,13 @@ docker compose exec ollama ollama pull qwen3:8b
 Put HTTPS in front of it, for example with Caddy (`distill.example.com { reverse_proxy
 localhost:8780 }`), and set `auto.public_url: https://distill.example.com`.
 
-Instead of local Ollama you can point `llm:` at any OpenAI-compatible endpoint your company
-uses (vLLM, an internal gateway ...). distill does not call any hosted model unless you
-configure one.
+Instead of local Ollama you can point `llm:` at any OpenAI-compatible endpoint: one your
+company runs (vLLM, an internal gateway ...), a rented GPU, or a hosted provider (OpenAI,
+Azure, Gemini, Mistral, Groq, Together, OpenRouter ...). Each step can use a different model,
+so the routine extraction can stay on a small local model while consolidation and judging go
+to a stronger one; see [Any model, any server](README.md#any-model-any-server). A hosted
+provider receives the text of your documents. distill does not call any hosted model unless
+you configure one.
 
 ### 2. Turn on sign-in
 

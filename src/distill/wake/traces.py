@@ -120,21 +120,41 @@ def condense_claude_code(lines: Iterable[str]) -> tuple[list[str], datetime | No
     return condense_messages(messages), started
 
 
+def _leading_events(transcript: str, n: int = 20) -> list[Any]:
+    """The first ``n`` lines that parse as JSON (an unparsable line ends the look)."""
+    events: list[Any] = []
+    for line in transcript.splitlines():
+        if not line.strip():
+            continue
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            break
+        if len(events) >= n:
+            break
+    return events
+
+
+def _is_claude_code(ev: Any) -> bool:
+    # Claude Code opens a session with bookkeeping events (ai-title, session-owner, mode,
+    # summary ...) before the first message; all of them carry the session id.
+    return isinstance(ev, dict) and ("sessionId" in ev or "message" in ev or ev.get("type") in
+                                     ("user", "assistant", "summary", "system"))
+
+
 def parse_transcript(transcript: str | Sequence[Mapping[str, Any]], fmt: str = "auto"
                      ) -> tuple[list[str], datetime | None]:
     """Condense a transcript in any supported shape: Claude Code JSONL, a list of chat
     messages (or JSONL of them), or plain text (kept as is)."""
     if not isinstance(transcript, str):
         return condense_messages(transcript), None
-    if fmt in ("auto", "claude_code"):
-        first = next((ln for ln in transcript.splitlines() if ln.strip()), "")
-        try:
-            ev = json.loads(first)
-        except json.JSONDecodeError:
-            ev = None
-        if isinstance(ev, dict) and ("message" in ev or ev.get("type") in
-                                     ("user", "assistant", "summary", "system")):
+    if fmt == "claude_code":
+        return condense_claude_code(transcript.splitlines())
+    if fmt == "auto":
+        events = _leading_events(transcript)
+        if any(_is_claude_code(ev) for ev in events):
             return condense_claude_code(transcript.splitlines())
+        ev = events[0] if events else None
         if isinstance(ev, dict) and "role" in ev:
             msgs = [json.loads(ln) for ln in transcript.splitlines() if ln.strip()]
             return condense_messages(m for m in msgs if isinstance(m, dict)), None

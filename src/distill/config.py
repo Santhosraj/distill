@@ -400,17 +400,24 @@ class AutoConfig(BaseModel):
         return f"{h:02d}:{m:02d}"
 
 
+DEFAULT_BROAD_TOPICS = ["data", "system", "process", "technical", "technology", "tech",
+                        "platform", "business"]
+
+
 class TopicsConfig(BaseModel):
     """How the curator names topics. Kind names (fact, procedure, glossary, data-access,
     decision) and placeholders (general, misc, other ...) are never topics; a plural or
-    singular variant is mapped onto the spelling already in use. ``distill topics tidy``
-    applies these rules to existing units."""
+    singular variant is mapped onto the spelling already in use; a broad topic gives way to a
+    specific one. ``distill topics tidy`` applies these rules to existing units."""
 
     aliases: dict[str, str] = Field(default_factory=dict)
     """Rename topics, e.g. ``{law: legal, purchasing: procurement}``."""
     ignore: list[str] = Field(default_factory=list)
-    """More topics never to use, e.g. catch-alls such as ``data`` or ``system`` that grew to
-    hold everything."""
+    """More topics never to use."""
+    broad: list[str] = Field(default_factory=lambda: list(DEFAULT_BROAD_TOPICS))
+    """Topics too broad to tell subjects apart. A unit keeps one only when it has no more
+    specific topic and none can be found in its source's path; then the broad topic is
+    better than none. Set ``[]`` where, say, ``data`` is a real team's subject."""
 
 
 class DistillConfig(BaseModel):

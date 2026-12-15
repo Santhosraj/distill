@@ -287,7 +287,7 @@ def _extract(app: App, chunks: list[Chunk], *, trace: bool) -> tuple[list[Candid
             kind=Kind(co.kind),
             title=co.title.strip(),
             body=co.body.strip(),
-            topics=namer.names(co.topics)[:2],
+            topics=namer.names(co.topics, sources[0].uri)[:2],
             entities=entities,
             sources=sources,
             confidence=confidence,

@@ -906,8 +906,9 @@ def slackbot() -> None:
 def topics_tidy(apply: bool = typer.Option(
         False, "--apply", help="Write the changes. Without it, only show them.")) -> None:
     """Rename and drop topics by the rules new knowledge already follows: no kind names
-    (fact, procedure, glossary ...) or placeholders, one spelling per subject, and
-    topics.aliases / topics.ignore from distill.yaml."""
+    (fact, procedure, glossary ...) or placeholders, one spelling per subject, broad topics
+    (topics.broad) giving way to specific ones, and topics.aliases / topics.ignore from
+    distill.yaml."""
     from .auto import factory_lock
     from .topics import tidy_topics
 
@@ -920,6 +921,8 @@ def topics_tidy(apply: bool = typer.Option(
         verb = "changed" if apply else "would change"
         console.print(
             f"{rep.units} units {verb}"
+            + (f", {rep.from_path} given a topic from their source's folder"
+               if rep.from_path else "")
             + (f", {rep.untopiced} of them left with no topic" if rep.untopiced else "")
             + (f"; {rep.changes} pending changes" if rep.changes else "")
             + (f"; {rep.briefs_archived} briefs archived (rewritten at the next sleep)"

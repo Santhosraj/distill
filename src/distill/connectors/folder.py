@@ -93,20 +93,64 @@ def _html_to_text(raw: str) -> str:
     return html.unescape(raw)
 
 
-def read_text(path: Path) -> str:
+_GENERIC_TITLE = re.compile(
+    r"^(contents|table of contents|toc|index|introduction|overview|summary|abstract|"
+    r"executive summary|background|untitled|document ?\d*|draft|slide ?\d*|"
+    r"presentation ?\d*|title)$", re.I)
+"""Headings and titles that name a part of a document, or nothing at all."""
+_SECTION = re.compile(r"^(\d+(\.\d+)*[.)]?|[ivx]+[.)]|(chapter|section|part) \d+[.:]?)\s",
+                      re.I)
+"""A numbered first heading ("1. Customer context") opens a section, not the document."""
+_PLACEHOLDER = re.compile(
+    r"^microsoft (word|powerpoint|excel) - |\.(docx?|pdf|pptx?|xlsx?|odt)$|\btemplate\b|"
+    r"^(microsoft )?(word|pdf|powerpoint|excel) (document|presentation|file)$", re.I)
+"""Title properties that editors and templates fill in on their own."""
+
+
+def usable_title(raw: str | None, *, heading: bool = False) -> str | None:
+    """``raw`` as a document title, or None when it names a section, a placeholder or nothing.
+    ``heading``: it is the document's first heading rather than its title, so a numbered
+    section or a sentence does not count either."""
+    t = " ".join((raw or "").split()).strip(" #")
+    if not t or len(t) > 120 or _GENERIC_TITLE.match(t) or _PLACEHOLDER.search(t):
+        return None
+    if heading and (_SECTION.match(t) or t.endswith(".") or "|" in t):
+        return None
+    return t
+
+
+_GENERIC_NAME = re.compile(
+    r"^(source|document|doc|file|scan|scanned|download|print|output|export|untitled|new|"
+    r"copy|final|draft|image|img|page|report)?[\W_\d]*$", re.I)
+"""File names that say nothing about the content ("source.pdf", "scan_0042.pdf")."""
+
+
+def read_document(path: Path) -> tuple[str, str | None]:
+    """The text of a file, and the title the file itself declares, if any: a paragraph in
+    Word's Title style, the file's title property, or for PDFs and pages their metadata
+    title. Neither changes the text."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         from pypdf import PdfReader
 
         reader = PdfReader(str(path))
-        return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+        text = "\n\n".join((page.extract_text() or "") for page in reader.pages)
+        # A PDF's title property is usually whatever the exporting program wrote (a CAD
+        # export's "BOTTOM COLUMN Model" for drawings told apart only by their file names),
+        # so it is used only when the file name says nothing.
+        meta = reader.metadata
+        declared = usable_title(meta.title if meta is not None else None)
+        return text, declared if _GENERIC_NAME.match(path.stem) else None
     if suffix == ".docx":
         import docx
 
         d = docx.Document(str(path))
         parts: list[str] = []
+        styled: str | None = None
         for p in d.paragraphs:
             style = (p.style.name or "") if p.style is not None else ""
+            if style == "Title" and styled is None:
+                styled = usable_title(p.text)
             if style.startswith("Heading") and p.text.strip():
                 level = style.removeprefix("Heading").strip()
                 parts.append("#" * (int(level) if level.isdigit() else 2) + " " + p.text)
@@ -115,11 +159,22 @@ def read_text(path: Path) -> str:
         for table in d.tables:
             for row in table.rows:
                 parts.append(" | ".join(cell.text for cell in row.cells))
-        return "\n\n".join(parts)
+        return "\n\n".join(parts), styled or usable_title(d.core_properties.title)
     raw = path.read_text(encoding="utf-8", errors="replace")
     if suffix in {".html", ".htm"}:
-        return _html_to_text(raw)
-    return raw
+        m = re.search(r"(?is)<title[^>]*>(.*?)</title>", raw)
+        declared = usable_title(html.unescape(m.group(1)) if m else None)
+        # Pages of one site often share a <title>: keep the page's own name beside it.
+        page = " ".join(path.stem.replace("-", " ").replace("_", " ").split())
+        if declared and not re.fullmatch(r"index|home|default|main", page, re.I) \
+                and page.lower() not in declared.lower():
+            declared = f"{declared} ({page})"
+        return _html_to_text(raw), declared
+    return raw, None
+
+
+def read_text(path: Path) -> str:
+    return read_document(path)[0]
 
 
 class FolderConnector:
@@ -156,18 +211,19 @@ class FolderConnector:
 
     def _document(self, path: Path) -> RawDocument | None:
         try:
-            text = read_text(path)
+            text, declared = read_document(path)
         except Exception as e:  # a corrupt PDF must not stop the other thousand files
             log.warning("could not read file", path=str(path), error=str(e))
             return None
         meta, text = split_front_matter(text) if path.suffix.lower() in {".md", ".markdown"} \
             else ({}, text)
-        title = str(meta.get("title") or "")
-        if not title:
-            # Not a table row: a .docx table whose first column is headed "#" reads as
-            # "# | Change | Rationale", which is no title.
-            m = re.search(r"^#\s+([^|\s].*)$", text, re.M)
-            title = m.group(1).strip() if m else path.stem.replace("-", " ").replace("_", " ")
+        # Front matter, then what the file declares, then its first top-level heading unless
+        # that names a section ("Contents", "1. Background") or is a table row ("# | Change |
+        # Rationale" from a .docx table headed "#"), then the file name.
+        m = re.search(r"^#\s+(.+)$", text, re.M)
+        title = (str(meta.get("title") or "").strip() or declared
+                 or usable_title(m.group(1) if m else None, heading=True)
+                 or " ".join(path.stem.replace("-", " ").replace("_", " ").split()))
         mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
         updated = _as_datetime(meta.get("updated") or meta.get("date")) or mtime
         created = _as_datetime(meta.get("created") or meta.get("date"))

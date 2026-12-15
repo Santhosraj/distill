@@ -88,6 +88,23 @@ def test_title_only_change_is_not_read_again(app: App) -> None:
     assert (third.retitled, third.new_or_changed) == (0, 1)
 
 
+
+def test_borrowed_name_waits_for_review(app: App, llm: ScriptedLLM) -> None:
+    # The source says nothing about Kestrel Forge: the model borrowed the name.
+    llm.extract_rules["reimbursed up to $50 per day"] = [
+        *llm.extract_rules["reimbursed up to $50 per day"],
+        {"kind": "fact", "title": "Kestrel Forge meal allowance",
+         "body": "Kestrel Forge staff are reimbursed up to $50 per day for meals.",
+         "topics": ["expenses"], "entities": [], "confidence": 0.9,
+         "quote": "Meals while travelling are reimbursed up to $50 per day"}]
+    ingest(app)
+    run_sleep(app)
+    change = next(c for c in app.index.changes()
+                  if c.unit is not None and c.unit.title == "Kestrel Forge meal allowance")
+    assert change.needs_review and change.status == ChangeStatus.PENDING
+    assert change.rationale.startswith("Not found in the cited sources: Kestrel Forge.")
+    assert change.unverified == ["Kestrel Forge"]
+
 def test_duplicate_procedure_merges(slept) -> None:
     app, _, rep = slept
     deploy = _by_title(app, "Deploying the billing service")

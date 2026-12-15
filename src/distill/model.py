@@ -214,6 +214,8 @@ class Candidate(BaseModel):
     target_hint: str | None = None
     quarantine: bool = False
     """Extracted from material containing text addressed to AI systems: never auto-applied."""
+    unverified: list[str] = Field(default_factory=list)
+    """Numbers and names in the body that none of the cited sources contain."""
     generated_by: str | None = None
 
     def newest_date(self) -> datetime | None:
@@ -260,6 +262,9 @@ class Change(BaseModel):
     created_at: datetime = Field(default_factory=utcnow)
     decided_at: datetime | None = None
     decided_by: str | None = None
+    unverified: list[str] = Field(default_factory=list)
+    """Numbers and names the change asserts that neither its sources nor the units it builds on
+    contain: a person checks them."""
     note: str | None = None
     signal_id: str | None = None
     quarantine: bool = False

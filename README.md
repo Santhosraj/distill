@@ -83,7 +83,7 @@ pip install -e ".[all]"            # or: pip install -e . fastembed mcp fastapi 
 distill demo acme-offline --offline
 cd acme-offline && distill review list && distill units
 
-# The real thing, with a local model:
+# The real thing, with a local model (Qwen is only an example: see "Any model, any server"):
 ollama pull qwen3:4b                 # fits a 4 GB GPU; use qwen3:8b+ if you can
 distill demo acme --model qwen3:4b && cd acme   # any model your server has
 distill doctor                       # checks the server, models and embedder
@@ -446,14 +446,36 @@ pip install -e ".[train]"      # torch, transformers, peft (install a CUDA torch
 distill train lora --base Qwen/Qwen2.5-0.5B-Instruct --out adapters/2026-11
 ```
 
+An experiment, not the main path: answers come from curated knowledge looked up at question
+time, which cites its sources and changes the moment the knowledge does. Training is how to
+find out whether a small model can also carry some of it in its weights.
+
+`--base` takes any open-weight causal language model on the Hugging Face hub (Qwen, Llama,
+Mistral, Gemma, Phi ...) or a local path. Models served only behind an API (GPT, Gemini,
+Claude) cannot be trained this way: LoRA needs the weights. Use them as the curator instead.
+
 This is SLEEP's last step: consolidating into the weights, then rehearsing before trusting
 the result. `train lora` exports the dream data (probe and brief Q&A grounded in curated
 units), holds out a share of the *questions*, trains a LoRA adapter on the answers only, then
 asks base and adapted model -- with no retrieved context -- the training questions, the
 held-out questions and six general questions unrelated to your organization. The curator's
-model judges every answer. The verdict is **ADOPT** only if the adapter learned the
-knowledge, is no worse on unseen phrasings, and did not forget general ability beyond one
-question in six; the scores land in `distill_report.json` next to the adapter.
+model judges every answer. The verdict is **ADOPT** only if the adapter
+
+- gets at least half the training questions right (`--min-trained 0.5`), more than the base;
+- does clearly better than the base on the held-out phrasings (`--min-held-out-gain 0.2`): a
+  model that only repeats its training answers is worse than looking them up;
+- did not forget general ability beyond one question in six.
+
+With fewer than 20 held-out questions (`--min-held-out`) the verdict is **NOT ENOUGH DATA**:
+a fifth of the questions are held out, so that takes about a hundred probes and brief
+questions, which rehearsal and briefs add as the factory runs. The scores and each rule's
+result land in `distill_report.json` next to the adapter.
+
+What to expect: a 0.5B model on CPU, 61 examples from a young factory and 3 epochs (about 10
+minutes) memorized 6 of 40 training answers word for word, got none of the held-out
+phrasings, and answered those confidently and wrongly -- rejected. Small data teaches a
+model to recite, not to know. Training needs hundreds of examples, and beyond about 1B
+parameters a GPU: roughly 4 GB for 0.5B-1.5B, 16-24 GB for 7B-8B with LoRA.
 
 Only `everyone`-visible knowledge is trained on, because weights cannot enforce access
 control. `distill export dream out.jsonl` gives the same data for TRL, Axolotl or Unsloth.

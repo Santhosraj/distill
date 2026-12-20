@@ -11,6 +11,15 @@ night (or sooner, when enough piles up). **People** step in only where judgment 
 the review gate holds back anything that would change what the organization believes, and the
 web app is their inbox for it.
 
+**It can also train a model on what it learned.** Every sleep leaves behind questions with
+checked answers (rehearsal probes and the likely questions in topic briefs), each grounded in
+cited, reviewed knowledge. `distill train lora` fine-tunes any open-weight model on them
+(Qwen, Llama, Mistral, Gemma ...) with LoRA, then rehearses before trusting the result: the
+base and the trained model answer the training questions, rephrasings they never saw and
+general questions, and the adapter is adopted only if it learned, generalizes and forgot
+nothing. Only knowledge everyone may read is trained on. Experimental: answers still come
+from the curated knowledge first. See [the training loop](#training-loop-knowledge-into-weights).
+
 > **Set it up: [GETTING_STARTED.md](GETTING_STARTED.md)** walks you from install to your agents
 > using it, for just yourself or for a whole organization, with fixes for common snags.
 
@@ -40,6 +49,8 @@ Three principles:
                                                                5 prune        propose retiring what lost its sources
                     KNOWLEDGE STORE (git) ◄─────────────────   6 anticipate   topic briefs + likely Q&A
                     one Markdown file per unit                 7 rehearse     probes catch forgetting
+                                                               8 train        opt-in: LoRA on probe + brief Q&A,
+                                                                              adopted only if rehearsal passes
 ```
 
 ### What it looks like
@@ -68,7 +79,7 @@ can read it, and which agents used it.
 |---|---|---|
 | LangChain, *How to build a knowledge factory* | Agents **flag** gaps while working; a scheduled **curator** consolidates flags, traces and raw sources; agents never edit knowledge themselves | `flag_knowledge` (MCP/REST/web/CLI), `sleep/cycle.py` |
 | Letta, *Sleep-time Compute* (arXiv 2504.13171) | Think about the context *before* the question arrives: S(c) → c′ | `sleep/anticipate.py` precomputes topic briefs; answers read briefs first; `distill eval efficiency` measures the saving |
-| Google Research, *SLEEP* | Wake buffer → consolidate by **adding** capacity, never overwriting → dream/rehearse → prune short-term memory | buffer → SUPERSEDE keeps history → `sleep/rehearse.py` probes → buffer consolidated; `distill export dream` prepares LoRA data for weight-level consolidation |
+| Google Research, *SLEEP* | Wake buffer → consolidate by **adding** capacity, never overwriting → dream/rehearse → prune short-term memory | buffer → SUPERSEDE keeps history → `sleep/rehearse.py` probes → buffer consolidated; `distill train lora` consolidates into the weights: LoRA on the dream data, adopted only if rehearsal shows it learned without forgetting |
 
 ## Quick start
 
@@ -452,7 +463,7 @@ the access settings and the next sync re-reads everything so the new lists apply
   tokens, latency and accuracy (the sleep-time-compute trade-off, on your own data).
 - `distill status`: buffer, units, review queue, open gaps, freshness, retention and model usage.
 
-## Weights
+## Training loop: knowledge into weights
 
 ```bash
 pip install -e ".[train]"      # torch, transformers, peft (install a CUDA torch first for GPU)

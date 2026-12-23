@@ -385,6 +385,30 @@ v0.3 bundle -- the format LangChain's knowledge-factory post points to -- with
 Human approvals become OKF `verified` events by `human:<reviewer>`; auto-applied units carry
 none, so OKF readers see them as unverified.
 
+OKF bundles also come in: `distill import okf ./bundle`, whether distill or another tool wrote
+them. An import does not copy anything into the store unchecked. Each concept becomes a
+candidate that goes through consolidation and the review gate like anything the factory reads:
+it can merge into what is already known, replace something (once a reviewer approves), or turn
+out to be known already.
+
+- **Kinds.** Types map to kinds by their words: Playbook, Runbook and How-to become procedures;
+  Table, Dataset and API Endpoint become data access; Decision and ADR become decisions;
+  Glossary Term and Metric become glossary; anything else is a fact. Override a type with
+  `--kind "BigQuery Table=data_access"`.
+- **Trust.** The concept's current OKF trust tier sets its confidence, so with the default
+  review settings human-reviewed concepts apply on their own and unverified ones wait for a
+  reviewer.
+- **What waits or is left out.** Drafts and concepts past their `stale_after` date always wait
+  for a reviewer. Deprecated concepts and topic briefs are skipped.
+- **Access.** Who may read imported knowledge is set by `--acl`, never by the bundle.
+- **Citations.** Each unit cites the concept file first, then the concept's own sources, with
+  the sentence that carries a footnote as that source's quote.
+- **Re-running.** A run remembers what it imported, so running it again picks up only new or
+  changed concepts.
+- **Options.** `--dry-run` reports without model calls. `--limit N` imports in slices.
+  `--review` holds everything for a reviewer. `--trust` accepts the confidence recorded in a
+  bundle exported by one of your own factories.
+
 ## Sources
 
 | type | what | access |

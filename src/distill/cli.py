@@ -38,6 +38,8 @@ export_cli = typer.Typer(no_args_is_help=True, help="Export knowledge to other f
 cli.add_typer(review_cli, name="review")
 cli.add_typer(eval_cli, name="eval")
 cli.add_typer(export_cli, name="export")
+import_cli = typer.Typer(no_args_is_help=True, help="Bring in knowledge written elsewhere.")
+cli.add_typer(import_cli, name="import")
 topics_cli = typer.Typer(no_args_is_help=True, help="Keep topic names consistent.")
 cli.add_typer(topics_cli, name="topics")
 train_cli = typer.Typer(no_args_is_help=True,
@@ -1001,6 +1003,69 @@ def export_dream(out: Path) -> None:
     with _app() as app:
         n = do(app, out)
         console.print(f"wrote {n} training examples to {out}")
+
+
+# -- import ---------------------------------------------------------------------------------
+
+@import_cli.command("okf")
+def import_okf(
+    bundle: Path = typer.Argument(..., help="The bundle's folder."),
+    acl: str = typer.Option("everyone", help="Comma-separated groups that may read what is "
+                            "imported. The bundle cannot set this."),
+    kind: list[str] = typer.Option(None, "--kind", help='Map an OKF type to a kind, e.g. '
+                                   '--kind "BigQuery Table=data_access". Repeatable.'),
+    review: bool = typer.Option(False, "--review", help="Hold every concept for a reviewer."),
+    trust: bool = typer.Option(False, "--trust", help="Take the bundle's confidence at its "
+                               "word (for bundles exported by your own factories)."),
+    limit: int | None = typer.Option(None, help="Import at most this many concepts now; "
+                                     "run again for the rest."),
+    again: bool = typer.Option(False, "--again", help="Also re-import concepts imported "
+                               "before and unchanged since."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only report what would be "
+                                 "imported. No model calls, nothing written."),
+) -> None:
+    """Import an Open Knowledge Format (OKF) bundle. Each concept goes through consolidation
+    and the review gate like anything the factory reads: it can merge into what is already
+    known, replace it (after a reviewer approves), or wait for review."""
+    from .auto import factory_lock
+    from .okf_import import import_okf as do
+    from .okf_import import parse_kinds
+
+    kinds = parse_kinds(kind or [])
+    groups = [g.strip() for g in acl.split(",") if g.strip()]
+    with _app() as app:
+        if dry_run:
+            rep = do(app, bundle, acl=groups, kinds=kinds, limit=limit, again=again,
+                     dry_run=True)
+        else:
+            with factory_lock(app, "import okf (command line)"):
+                rep = do(app, bundle, acl=groups, review=review, trust=trust, kinds=kinds,
+                         limit=limit, again=again,
+                         progress=lambda m: console.print(f"[dim]{m}[/]"))
+    for w in rep.warnings:
+        console.print(f"[yellow]warning:[/] {w}")
+    version = f"OKF {rep.okf_version}" if rep.okf_version else "no okf_version declared"
+    console.print(f"{rep.bundle} ({version}): {rep.concepts} concepts in {rep.files} "
+                  "Markdown files")
+    if rep.by_kind:
+        console.print(("would import " if dry_run else "imported ") + ", ".join(
+            f"{n} {k}" for k, n in rep.by_kind.most_common())
+            + (f" ({rep.held} held for review by their status)" if rep.held else ""))
+    for why, n in rep.skipped.most_common():
+        console.print(f"  skipped {n}: {why}")
+    if rep.unchanged:
+        console.print(f"  {rep.unchanged} imported before and unchanged (--again to redo)")
+    if rep.left:
+        console.print(f"  {rep.left} left for the next run (--limit)")
+    if not dry_run and rep.ops:
+        console.print(f"{rep.applied} applied, {rep.pending} waiting for review: "
+                      + ", ".join(f"{k} {v}" for k, v in sorted(rep.ops.items()))
+                      + (f"; {rep.undecided} the model could not place" if rep.undecided
+                         else ""))
+        if rep.pending:
+            console.print("[dim]Review them with: distill review list[/]")
+    for e in rep.errors:
+        console.print(f"[red]error:[/] {e}")
 
 
 # -- train ----------------------------------------------------------------------------------

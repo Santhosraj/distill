@@ -11,6 +11,19 @@ night (or sooner, when enough piles up). **People** step in only where judgment 
 the review gate holds back anything that would change what the organization believes, and the
 web app is their inbox for it.
 
+**The problem it solves.** What an organization knows is spread across documents, chat,
+tickets and repositories, and much of it is out of date or contradicts itself. Agents that
+search it directly get back whatever matches: last year's price next to this year's, a
+decision that was later reversed, a page some readers shouldn't see. They can't tell which is
+current, and what they get wrong never gets corrected. Each question also means re-reading
+the raw material from scratch. Wikis were meant to fix this, but they go stale, because
+keeping them current is nobody's job.
+
+distill makes it someone's job: a curator that runs on its own. It reads everything new and
+compares it with what it already knows. It keeps one current version of each fact, with its
+sources, its history and who may read it, and asks a person only when something would change
+what the organization believes.
+
 **It can also train a model on what it learned.** Every sleep leaves behind questions with
 checked answers (rehearsal probes and the likely questions in topic briefs), each grounded in
 cited, reviewed knowledge. `distill train lora` fine-tunes any open-weight model on them
